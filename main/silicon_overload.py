@@ -711,6 +711,7 @@ class SiliconOverloadApp:
             return
         roll = random.random()
         boss_boost = 1.45 if self.boss_name else 1.0
+        child_name: Optional[str] = None
 
         if roll < 0.16:
             kind = "MALWARE"
