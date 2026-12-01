@@ -26,7 +26,7 @@ import pygame
 # CONFIGURATION & CONSTANTS
 # ==============================================================================
 APP_TITLE = "SILICON OVERLOAD // CPU SIM"
-APP_VERSION = "3.2.0"
+APP_VERSION = "3.1.2"
 REMOTE_MANIFEST_URL = (
     "https://raw.githubusercontent.com/mudinda-games/silicon-overload/refs/heads/main/main/version.json"
 )
