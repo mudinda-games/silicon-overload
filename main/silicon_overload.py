@@ -711,7 +711,6 @@ class SiliconOverloadApp:
             return
         roll = random.random()
         boss_boost = 1.45 if self.boss_name else 1.0
-        child_name: Optional[str] = None
 
         if roll < 0.16:
             kind = "MALWARE"
@@ -722,22 +721,9 @@ class SiliconOverloadApp:
             watts = random.uniform(28.0, 42.0)
             prio = 4
             color = self.C["bad"]
-            child_name = None
         elif roll < 0.56:
             kind = "APP"
-            chain_pairs = [
-                ("BLENDER_PREPASS", "BLENDER_RENDER"),
-                ("GIT_FETCH", "RUST_COMPILE"),
-                ("AUDIO_CAPTURE", "WAV_ENCODE"),
-                ("SQL_INDEX", "REPORT_EXPORT"),
-            ]
-            if random.random() < 0.42:
-                parent_n, child_n = random.choice(chain_pairs)
-                name = parent_n
-                child_name = child_n
-            else:
-                name = random.choice(["VULKAN_SHADER", "OBS_STREAM", "DOCKER_BUILD", "NODE_BUNDLER"])
-                child_name = None
+            name = random.choice(["VULKAN_SHADER", "OBS_STREAM", "DOCKER_BUILD", "NODE_BUNDLER"])
             cycles = random.uniform(28.0, 52.0) * boss_boost
             ram_mb = random.uniform(600.0, 1500.0)
             heat_rate = random.uniform(4.2, 7.2) * self.heat_scale
@@ -753,7 +739,6 @@ class SiliconOverloadApp:
             watts = random.uniform(14.0, 25.0)
             prio = 1
             color = self.C["accent_2"]
-            child_name = None
 
         proc = ProcessTask(
             pid=self.next_pid,
@@ -766,7 +751,6 @@ class SiliconOverloadApp:
             watts=watts,
             priority=prio,
             deadline=random.uniform(16.0, 28.0),
-            child_name=child_name,
             color=color,
         )
         self.next_pid += 1
