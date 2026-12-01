@@ -240,8 +240,9 @@ class AutoUpdater:
         self.manifest_url = manifest_url
         self.lock = threading.Lock()
         self.overlay_open = False
-        self.status = "IDLE"  # IDLE, CHECKING, AVAILABLE, DOWNLOADING, READY_RESTART, ERROR, UP_TO_DATE
+        self.status = "IDLE"  # IDLE, CHECKING, AVAILABLE, DEGRADING, DOWNLOADING, READY_RESTART, ERROR, UP_TO_DATE
         self.message = "Auto-updater ready."
+        self.warning_banner: Optional[str] = None
         self.remote_version: Optional[str] = None
         self.download_url: Optional[str] = None
         self.expected_sha256: Optional[str] = None
@@ -249,6 +250,10 @@ class AutoUpdater:
         self.progress: float = 0.0
         self.is_git_repo = os.path.isdir(os.path.join(os.path.dirname(script_path), ".git"))
         self.is_frozen = bool(getattr(sys, "frozen", False))
+        self._on_degrade_warning: Optional[callable] = None
+
+    def set_degrade_callback(self, cb: Optional[callable]) -> None:
+        self._on_degrade_warning = cb
 
     @staticmethod
     def _parse_ver(v: str) -> Tuple[int, ...]:
@@ -258,10 +263,20 @@ class AutoUpdater:
             parts.append(int(digits) if digits else 0)
         return tuple(parts) if parts else (0,)
 
-    def _set_state(self, status: str, message: str, progress: Optional[float] = None) -> None:
+    def _set_state(
+        self,
+        status: str,
+        message: str,
+        progress: Optional[float] = None,
+        warning_banner: Optional[str] = None,
+    ) -> None:
         with self.lock:
             self.status = status
             self.message = message
+            if warning_banner is not None:
+                self.warning_banner = warning_banner
+            elif status not in ("DEGRADING", "DOWNLOADING", "READY_RESTART"):
+                self.warning_banner = None
             if progress is not None:
                 self.progress = max(0.0, min(1.0, progress))
 
@@ -271,6 +286,7 @@ class AutoUpdater:
                 "overlay_open": self.overlay_open,
                 "status": self.status,
                 "message": self.message,
+                "warning_banner": self.warning_banner,
                 "remote_version": self.remote_version,
                 "release_notes": self.release_notes,
                 "progress": self.progress,
@@ -282,10 +298,11 @@ class AutoUpdater:
         with self.lock:
             if show_overlay:
                 self.overlay_open = True
-            if self.status in ("CHECKING", "DOWNLOADING"):
+            if self.status in ("CHECKING", "DOWNLOADING", "DEGRADING"):
                 return
             self.status = "CHECKING"
             self.message = "Checking remote version manifest..."
+            self.warning_banner = None
             self.progress = 0.15
 
         threading.Thread(target=self._check_worker, daemon=True).start()
@@ -320,7 +337,10 @@ class AutoUpdater:
             with urllib.request.urlopen(req, timeout=7) as resp:
                 raw_text = resp.read().decode("utf-8")
             data = json.loads(raw_text)
-            remote_ver = str(data.get("version", "")).strip()
+            if not isinstance(data, dict):
+                raise ValueError("Manifest JSON root must be an object")
+
+            remote_ver = str(data.get("version") or data.get("latest_version") or "").strip()
             dl_url = str(data.get("url", "")).strip()
             sha = str(data.get("sha256", "")).strip().lower()
             notes = str(data.get("notes", "")).strip()
@@ -328,7 +348,29 @@ class AutoUpdater:
             if not remote_ver:
                 raise ValueError("Missing 'version' field in version.json")
 
-            if self._parse_ver(remote_ver) > self._parse_ver(self.current_version):
+            local_tuple = self._parse_ver(self.current_version)
+            remote_tuple = self._parse_ver(remote_ver)
+
+            if local_tuple > remote_tuple:
+                warn_msg = f"invalid version, degrading: local v{self.current_version} > remote v{remote_ver}"
+                with self.lock:
+                    self.remote_version = remote_ver
+                    self.download_url = dl_url
+                    self.expected_sha256 = sha
+                    self.release_notes = notes or f"Restoring approved release v{remote_ver}."
+                    self.overlay_open = True
+                    self.status = "DEGRADING"
+                    self.warning_banner = warn_msg
+                    self.message = f"{warn_msg} — preparing downgrade..."
+                    self.progress = 0.25
+                if self._on_degrade_warning is not None:
+                    try:
+                        self._on_degrade_warning(warn_msg)
+                    except Exception:
+                        pass
+                # Immediately start the downgrade download/restore flow
+                self._install_worker(is_degrade=True)
+            elif remote_tuple > local_tuple:
                 with self.lock:
                     self.remote_version = remote_ver
                     self.download_url = dl_url
@@ -346,50 +388,66 @@ class AutoUpdater:
 
     def install_async(self) -> None:
         with self.lock:
-            if self.status != "AVAILABLE":
+            if self.status not in ("AVAILABLE", "DEGRADING"):
                 return
-            self.status = "DOWNLOADING"
-            self.message = "Downloading & verifying update..."
+            is_deg = self.status == "DEGRADING"
+            self.status = "DEGRADING" if is_deg else "DOWNLOADING"
+            self.message = (
+                "invalid version, degrading — downloading target release..."
+                if is_deg
+                else "Downloading & verifying update..."
+            )
             self.progress = 0.25
-        threading.Thread(target=self._install_worker, daemon=True).start()
+        threading.Thread(target=self._install_worker, kwargs={"is_degrade": is_deg}, daemon=True).start()
 
-    def _install_worker(self) -> None:
+    def _install_worker(self, is_degrade: bool = False) -> None:
         try:
             with self.lock:
                 dl_url = self.download_url
                 expected_sha = self.expected_sha256
+                warn_banner = self.warning_banner
 
             if dl_url == "__GIT_PULL__":
                 repo_dir = os.path.dirname(self.script_path)
                 res = subprocess.run(["git", "pull", "--ff-only"], cwd=repo_dir, capture_output=True, text=True, timeout=20)
                 if res.returncode != 0:
                     raise RuntimeError(res.stderr.strip() or "git pull failed")
-                self._set_state("READY_RESTART", "Git pull succeeded. Ready to restart!", 1.0)
+                self._set_state("READY_RESTART", "Git pull succeeded. Ready to restart!", 1.0, warning_banner=warn_banner)
                 return
 
             if not dl_url or not dl_url.startswith(("https://", "http://")):
-                raise ValueError("Invalid download URL in manifest")
+                raise ValueError("Invalid or missing download URL in version.json")
 
             req = urllib.request.Request(dl_url, headers={"User-Agent": f"SiliconOverload/{self.current_version}"})
             with urllib.request.urlopen(req, timeout=15) as resp:
                 payload = resp.read()
-            self._set_state("DOWNLOADING", "Verifying file integrity (SHA-256)...", 0.65)
+            self._set_state(
+                "DEGRADING" if is_degrade else "DOWNLOADING",
+                "Verifying file integrity (SHA-256)...",
+                0.65,
+                warning_banner=warn_banner,
+            )
 
             if not payload or len(payload) < 500:
                 raise ValueError("Downloaded payload too small or empty")
 
             actual_sha = hashlib.sha256(payload).hexdigest().lower()
             if expected_sha and actual_sha != expected_sha:
-                raise ValueError("SHA-256 checksum mismatch! Aborting update.")
+                raise ValueError("SHA-256 checksum mismatch! Aborting transfer.")
 
             if self.is_frozen:
                 downloads_dir = os.path.join(os.path.expanduser("~"), "Downloads")
                 os.makedirs(downloads_dir, exist_ok=True)
-                target_name = os.path.basename(dl_url.split("?")[0]) or "CpuSim_Update.exe"
+                target_name = os.path.basename(dl_url.split("?")[0]) or "CpuSim_Release.exe"
                 out_path = os.path.join(downloads_dir, target_name)
                 with open(out_path, "wb") as fh:
                     fh.write(payload)
-                self._set_state("READY_RESTART", f"Saved installer to {out_path}", 1.0)
+                self._set_state(
+                    "READY_RESTART",
+                    f"Saved release package to {out_path}. Restart to apply.",
+                    1.0,
+                    warning_banner=warn_banner,
+                )
                 return
 
             # Compile-check before touching live script
@@ -399,14 +457,50 @@ class AutoUpdater:
                 fh.write(payload)
 
             compile(payload.decode("utf-8"), tmp_path, "exec")
-            self._set_state("DOWNLOADING", "Backing up current script & swapping...", 0.88)
+            self._set_state(
+                "DEGRADING" if is_degrade else "DOWNLOADING",
+                "Backing up current script & applying target release...",
+                0.88,
+                warning_banner=warn_banner,
+            )
 
             if os.path.exists(self.script_path):
                 with open(self.script_path, "rb") as src, open(bak_path, "wb") as dst:
                     dst.write(src.read())
 
             os.replace(tmp_path, self.script_path)
-            self._set_state("READY_RESTART", "Update installed cleanly! Restart to apply.", 1.0)
+
+            # Ensure the installed script's APP_VERSION matches the verified manifest version
+            with self.lock:
+                target_ver = (self.remote_version or "").strip()
+            if target_ver and not target_ver.startswith("git+"):
+                try:
+                    with open(self.script_path, "r", encoding="utf-8") as rf:
+                        updated_src = rf.read()
+                    lines = updated_src.splitlines(keepends=True)
+                    replaced = False
+                    for i, line in enumerate(lines):
+                        stripped = line.lstrip()
+                        if stripped.startswith("APP_VERSION") and "=" in stripped:
+                            indent = line[: len(line) - len(stripped)]
+                            eol = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+                            lines[i] = f'{indent}APP_VERSION = "{target_ver}"{eol}'
+                            replaced = True
+                            break
+                    if replaced:
+                        candidate_code = "".join(lines)
+                        compile(candidate_code, self.script_path, "exec")
+                        with open(self.script_path, "w", encoding="utf-8") as wf:
+                            wf.write(candidate_code)
+                except Exception:
+                    pass
+
+            done_msg = (
+                f"invalid version, degrading complete (v{target_ver} installed). Restart to apply!"
+                if is_degrade
+                else "Update installed cleanly! Restart to apply."
+            )
+            self._set_state("READY_RESTART", done_msg, 1.0, warning_banner=warn_banner)
         except Exception as exc:
             tmp_path = self.script_path + ".tmp_update"
             if os.path.exists(tmp_path):
@@ -414,7 +508,7 @@ class AutoUpdater:
                     os.remove(tmp_path)
                 except OSError:
                     pass
-            self._set_state("ERROR", f"Update failed (safely rolled back): {exc}", 0.0)
+            self._set_state("ERROR", f"Transfer failed (safely rolled back): {exc}", 0.0)
 
     def restart_application(self) -> None:
         pygame.mixer.quit()
@@ -532,6 +626,9 @@ class SiliconOverloadApp:
             script_path=os.path.abspath(__file__) if "__file__" in globals() else os.path.join(BASE_DIR, "silicon_overload.py"),
             current_version=APP_VERSION,
             manifest_url=REMOTE_MANIFEST_URL,
+        )
+        self.updater.set_degrade_callback(
+            lambda warn_msg: self.log("WARN", warn_msg, self.C["warn"])
         )
         self.updater.check_async(show_overlay=False)
 
@@ -1673,43 +1770,57 @@ class SiliconOverloadApp:
 
         box = pygame.Rect(SCREEN_W // 2 - 330, 185, 660, 350)
         pygame.draw.rect(surf, self.C["panel"], box, border_radius=8)
-        pygame.draw.rect(surf, self.C["accent"], box, width=2, border_radius=8)
+        pygame.draw.rect(surf, self.C["warn"] if snap["warning_banner"] else self.C["accent"], box, width=2, border_radius=8)
 
         surf.blit(self.font_lg.render("SYSTEM AUTO-UPDATER", True, self.C["accent"]), (box.x + 24, box.y + 22))
-        surf.blit(self.font_sm.render(f"Status: {snap['status']}  |  Local: v{APP_VERSION}", True, self.C["muted"]), (box.x + 24, box.y + 54))
-        surf.blit(self.font_sm.render(str(snap["message"]), True, self.C["text"]), (box.x + 24, box.y + 84))
+        surf.blit(self.font_sm.render(f"Status: {snap['status']}  |  Local: v{APP_VERSION}", True, self.C["muted"]), (box.x + 24, box.y + 52))
 
-        prog_bar = pygame.Rect(box.x + 24, box.y + 120, box.w - 48, 18)
+        if snap["warning_banner"]:
+            warn_box = pygame.Rect(box.x + 24, box.y + 76, box.w - 48, 28)
+            pygame.draw.rect(surf, (58, 38, 10), warn_box, border_radius=4)
+            pygame.draw.rect(surf, self.C["warn"], warn_box, width=1, border_radius=4)
+            surf.blit(
+                self.font_xs.render(f"WARNING: {str(snap['warning_banner'])[:78]}", True, self.C["warn"]),
+                (warn_box.x + 10, warn_box.y + 7),
+            )
+            surf.blit(self.font_xs.render(str(snap["message"])[:86], True, self.C["text"]), (box.x + 24, box.y + 110))
+        else:
+            surf.blit(self.font_sm.render(str(snap["message"])[:82], True, self.C["text"]), (box.x + 24, box.y + 84))
+
+        prog_bar = pygame.Rect(box.x + 24, box.y + 136, box.w - 48, 18)
         pygame.draw.rect(surf, self.C["bg"], prog_bar, border_radius=4)
         prog_w = int(prog_bar.w * float(snap["progress"]))
         if prog_w > 0:
-            pygame.draw.rect(surf, self.C["good"], (prog_bar.x, prog_bar.y, prog_w, prog_bar.h), border_radius=4)
+            bar_col = self.C["warn"] if snap["warning_banner"] and snap["status"] != "READY_RESTART" else self.C["good"]
+            pygame.draw.rect(surf, bar_col, (prog_bar.x, prog_bar.y, prog_w, prog_bar.h), border_radius=4)
 
         if snap["release_notes"]:
-            surf.blit(self.font_xs.render(f"Notes: {str(snap['release_notes'])[:82]}", True, self.C["accent_2"]), (box.x + 24, box.y + 148))
+            surf.blit(self.font_xs.render(f"Notes: {str(snap['release_notes'])[:82]}", True, self.C["accent_2"]), (box.x + 24, box.y + 164))
 
         st = str(snap["status"])
-        if st == "AVAILABLE":
-            act_r = pygame.Rect(box.x + 24, box.y + 220, 260, 46)
+        if st in ("AVAILABLE", "DEGRADING"):
+            act_r = pygame.Rect(box.x + 24, box.y + 226, 260, 46)
             self.ui_rects["upd_install"] = act_r
-            pygame.draw.rect(surf, self.C["good"], act_r, border_radius=6)
-            at = self.font_sm.render("DOWNLOAD & VERIFY", True, (10, 14, 22))
+            btn_col = self.C["warn"] if st == "DEGRADING" else self.C["good"]
+            btn_lbl = "DEGRADE NOW" if st == "DEGRADING" else "DOWNLOAD & VERIFY"
+            pygame.draw.rect(surf, btn_col, act_r, border_radius=6)
+            at = self.font_sm.render(btn_lbl, True, (10, 14, 22))
             surf.blit(at, at.get_rect(center=act_r.center))
         elif st == "READY_RESTART":
-            act_r = pygame.Rect(box.x + 24, box.y + 220, 260, 46)
+            act_r = pygame.Rect(box.x + 24, box.y + 226, 260, 46)
             self.ui_rects["upd_restart"] = act_r
             pygame.draw.rect(surf, self.C["accent"], act_r, border_radius=6)
             at = self.font_sm.render("RESTART NOW", True, (10, 14, 22))
             surf.blit(at, at.get_rect(center=act_r.center))
         else:
-            act_r = pygame.Rect(box.x + 24, box.y + 220, 260, 46)
+            act_r = pygame.Rect(box.x + 24, box.y + 226, 260, 46)
             self.ui_rects["upd_recheck"] = act_r
             pygame.draw.rect(surf, self.C["panel_alt"], act_r, border_radius=6)
             pygame.draw.rect(surf, self.C["accent"], act_r, width=1, border_radius=6)
             at = self.font_sm.render("RE-CHECK NOW", True, self.C["text"])
             surf.blit(at, at.get_rect(center=act_r.center))
 
-        close_r = pygame.Rect(box.right - 220, box.y + 220, 196, 46)
+        close_r = pygame.Rect(box.right - 220, box.y + 226, 196, 46)
         self.ui_rects["upd_close"] = close_r
         pygame.draw.rect(surf, self.C["panel_alt"], close_r, border_radius=6)
         pygame.draw.rect(surf, self.C["border"], close_r, width=1, border_radius=6)
