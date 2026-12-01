@@ -752,6 +752,7 @@ class SiliconOverloadApp:
             watts = random.uniform(14.0, 25.0)
             prio = 1
             color = self.C["accent_2"]
+            child_name = None
 
         proc = ProcessTask(
             pid=self.next_pid,
