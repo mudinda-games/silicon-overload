@@ -18,7 +18,8 @@ import urllib.error
 import urllib.request
 import wave
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from datetime import datetime
+from typing import Dict, List, Optional, Set, Tuple
 
 import pygame
 
@@ -26,7 +27,7 @@ import pygame
 # CONFIGURATION & CONSTANTS
 # ==============================================================================
 APP_TITLE = "SILICON OVERLOAD // CPU SIM"
-APP_VERSION = "3.1.6"
+APP_VERSION = "3.2.2"
 REMOTE_MANIFEST_URL = (
     "https://raw.githubusercontent.com/mudinda-games/silicon-overload/refs/heads/main/main/version.json"
 )
@@ -90,36 +91,31 @@ THEMES: Dict[str, Dict[str, Tuple[int, int, int]]] = {
         "warn": (255, 204, 88),
         "bad": (255, 96, 118),
     },
-}
-
-DIFFICULTY_PRESETS: Dict[str, Dict[str, object]] = {
-    "ECO": {
-        "label": "Eco Mode",
-        "spawn_interval": 2.4,
-        "heat_scale": 0.72,
-        "psu_watts": 650.0,
-        "score_mult": 0.85,
+    "MIDNIGHT_HACKER": {
+        "bg": (11, 7, 20),
+        "panel": (21, 14, 38),
+        "panel_alt": (31, 21, 56),
+        "border": (86, 52, 148),
+        "accent": (192, 112, 255),
+        "accent_2": (124, 244, 212),
+        "text": (238, 228, 255),
+        "muted": (148, 126, 184),
+        "good": (98, 242, 178),
+        "warn": (255, 198, 72),
+        "bad": (255, 76, 128),
     },
-    "WORKSTATION": {
-        "label": "Standard Workstation",
-        "spawn_interval": 1.65,
-        "heat_scale": 1.0,
-        "psu_watts": 550.0,
-        "score_mult": 1.0,
-    },
-    "OVERCLOCKED": {
-        "label": "Overclocked Rage",
-        "spawn_interval": 1.15,
-        "heat_scale": 1.32,
-        "psu_watts": 500.0,
-        "score_mult": 1.35,
-    },
-    "ZERO_DAY": {
-        "label": "Zero-Day Chaos",
-        "spawn_interval": 0.85,
-        "heat_scale": 1.55,
-        "psu_watts": 460.0,
-        "score_mult": 1.75,
+    "GOLDEN_SILICON": {
+        "bg": (18, 14, 6),
+        "panel": (32, 25, 11),
+        "panel_alt": (46, 36, 16),
+        "border": (168, 132, 42),
+        "accent": (255, 215, 64),
+        "accent_2": (255, 244, 168),
+        "text": (255, 248, 224),
+        "muted": (194, 172, 112),
+        "good": (128, 242, 134),
+        "warn": (255, 176, 48),
+        "bad": (255, 84, 84),
     },
 }
 
@@ -201,6 +197,13 @@ class ProceduralAudioEngine:
         self.sounds["laser"] = self._make_tone(960, 380, 0.07, 0.15, "square")
         self.sounds["boom"] = self._make_tone(150, 48, 0.22, 0.23, "noise")
         self.sounds["alert"] = self._make_tone(820, 520, 0.16, 0.20, "square")
+        self.sounds["secret"] = self._make_tone(587, 1174, 0.22, 0.20, "sine")
+        self.sounds["yeet"] = self._make_tone(780, 140, 0.25, 0.19, "sine")
+        self.sounds["meow"] = self._make_tone(640, 880, 0.14, 0.16, "sine")
+        self.sounds["honk"] = self._make_tone(310, 295, 0.15, 0.22, "square")
+        self.sounds["rick_a"] = self._make_tone(587, 659, 0.14, 0.14, "square")
+        self.sounds["rick_b"] = self._make_tone(784, 659, 0.16, 0.14, "square")
+        self.sounds["zen"] = self._make_tone(261, 392, 0.65, 0.12, "sine")
         self.ambience_sound = self._make_tone(78, 84, 1.4, 0.06, "sine")
 
     def play(self, key: str) -> None:
@@ -248,12 +251,19 @@ class AutoUpdater:
         self.expected_sha256: Optional[str] = None
         self.release_notes: str = ""
         self.progress: float = 0.0
+        self.auto_update_enabled: bool = False
+        self.save_auto_update_choice: bool = False
         self.is_git_repo = os.path.isdir(os.path.join(os.path.dirname(script_path), ".git"))
         self.is_frozen = bool(getattr(sys, "frozen", False))
         self._on_degrade_warning: Optional[callable] = None
 
     def set_degrade_callback(self, cb: Optional[callable]) -> None:
         self._on_degrade_warning = cb
+
+    def configure_auto_update(self, enabled: bool, save_choice: bool) -> None:
+        with self.lock:
+            self.auto_update_enabled = enabled
+            self.save_auto_update_choice = save_choice
 
     @staticmethod
     def _parse_ver(v: str) -> Tuple[int, ...]:
@@ -283,16 +293,18 @@ class AutoUpdater:
     def snapshot(self) -> Dict[str, object]:
         with self.lock:
             return {
-                "overlay_open": self.overlay_open,
-                "status": self.status,
-                "message": self.message,
-                "warning_banner": self.warning_banner,
-                "remote_version": self.remote_version,
-                "release_notes": self.release_notes,
-                "progress": self.progress,
-                "is_git_repo": self.is_git_repo,
-                "is_frozen": self.is_frozen,
-            }
+            "overlay_open": self.overlay_open,
+            "status": self.status,
+            "message": self.message,
+            "warning_banner": self.warning_banner,
+            "remote_version": self.remote_version,
+            "release_notes": self.release_notes,
+            "progress": self.progress,
+            "auto_update_enabled": self.auto_update_enabled,
+            "save_auto_update_choice": self.save_auto_update_choice,
+            "is_git_repo": self.is_git_repo,
+            "is_frozen": self.is_frozen,
+        }
 
     def check_async(self, show_overlay: bool = True) -> None:
         with self.lock:
@@ -377,8 +389,11 @@ class AutoUpdater:
                     self.expected_sha256 = sha
                     self.release_notes = notes
                     self.status = "AVAILABLE"
-                    self.message = f"New version v{remote_ver} available (current v{self.current_version})."
+                    self.message = f"new version detected, auto-update? (v{remote_ver} vs v{self.current_version})"
                     self.progress = 1.0
+                    should_auto = self.auto_update_enabled
+                if should_auto:
+                    self.install_async()
             else:
                 self._set_state("UP_TO_DATE", f"Already up to date (v{self.current_version}).", 1.0)
         except urllib.error.URLError as exc:
@@ -470,7 +485,7 @@ class AutoUpdater:
 
             os.replace(tmp_path, self.script_path)
 
-            # Ensure the installed script's APP_VERSION matches the verified manifest version
+            # Ensure the installed script's APP_VERSION matches the exact "version" field from JSON
             with self.lock:
                 target_ver = (self.remote_version or "").strip()
             if target_ver and not target_ver.startswith("git+"):
@@ -487,11 +502,12 @@ class AutoUpdater:
                             lines[i] = f'{indent}APP_VERSION = "{target_ver}"{eol}'
                             replaced = True
                             break
-                    if replaced:
-                        candidate_code = "".join(lines)
-                        compile(candidate_code, self.script_path, "exec")
-                        with open(self.script_path, "w", encoding="utf-8") as wf:
-                            wf.write(candidate_code)
+                    if not replaced:
+                        lines.insert(0, f'APP_VERSION = "{target_ver}"\n')
+                    candidate_code = "".join(lines)
+                    compile(candidate_code, self.script_path, "exec")
+                    with open(self.script_path, "w", encoding="utf-8") as wf:
+                        wf.write(candidate_code)
                 except Exception:
                     pass
 
@@ -596,6 +612,632 @@ class AVEnemy:
 
 
 # ==============================================================================
+# SECRET MANAGER (50 DISCOVERABLE SECRETS)
+# ==============================================================================
+SECRET_CATALOG: Dict[int, str] = {
+    1: "Konami God-Mode Silicon",
+    2: "SUDO Root Privileges",
+    3: "200% Overvolt Lightning",
+    4: "Prank BSOD Wink",
+    5: "Motherboard Coffee Spill",
+    6: "Matrix Code Rain",
+    7: "Chiptune Rickroll",
+    8: "DOOM.EXE Quad-Core Summon",
+    9: "404 Core Not Found",
+    10: "Sub-Zero Nitrogen Chill",
+    11: "BIOS Backdoor Panel",
+    12: "LN2 Emergency Dump",
+    13: "Download More RAM (+4GB)",
+    14: "Dev Changelog Console",
+    15: "Telemetry Mini-Pong",
+    16: "Clippy Crash Assistant",
+    17: "Golden Bitcoin Miner",
+    18: "Emergency Task Manager",
+    19: "Void Process Yeet",
+    20: "Antivirus Chain Vaporizer",
+    21: "Zen Mode Screensaver",
+    22: "Edge of Meltdown (+5% Limit)",
+    23: "Bloatware Purge 2x Frenzy",
+    24: "Quad-Channel Gold Synergy",
+    25: "1% Miracle Recovery",
+    26: "Midnight Hacker Theme",
+    27: "Friday Deploy Chaos",
+    28: "DEFRAG Memory Snake",
+    29: "BIOS_DUMP Audio Visualizer",
+    30: "RGB Gamer Lighting",
+    31: "8-Bit Potato Mode",
+    32: "100% Jet-Engine Turbo Fan",
+    33: "ASCII Cat.exe Pet",
+    34: "Rogue Goose.exe Catch",
+    35: "Core 0 SOS Morse LED",
+    36: "Event Log PING Latency",
+    37: "Australia Upside-Down Core",
+    38: "Windows 95 Classic Bevel",
+    39: "Bouncing DVD Logo",
+    40: "IT'S OVER 9000! Overclock",
+    41: "PSU Wire-Cut Defusal",
+    42: "Queue Gravity Stack",
+    43: "Mirror Layout Flip",
+    44: "PACMAN.EXE Bloat Eater",
+    45: "BSOD Happy Face :) Extra Life",
+    46: "Synthetic Benchmark Stress",
+    47: "Nyan Rainbow Trail",
+    48: "Phantom Core 4",
+    49: "Arcade Credits Roll",
+    50: "50/50 CPU Architect Master",
+}
+
+
+class SecretManager:
+    """Centralized tracker for all 50 Easter eggs, codes, timers, and persistent unlocks."""
+
+    KONAMI_SEQ = [
+        pygame.K_UP,
+        pygame.K_UP,
+        pygame.K_DOWN,
+        pygame.K_DOWN,
+        pygame.K_LEFT,
+        pygame.K_RIGHT,
+        pygame.K_LEFT,
+        pygame.K_RIGHT,
+        pygame.K_b,
+        pygame.K_a,
+    ]
+
+    def __init__(self, app: "SiliconOverloadApp") -> None:
+        self.app = app
+        saved_ids = app.meta.get("unlocked_secrets", [])
+        self.unlocked: Set[int] = {int(x) for x in saved_ids if 1 <= int(x) <= 50}
+        self.key_history: List[int] = []
+        self.text_buffer: str = ""
+
+        # Click / interaction counters
+        self.logo_clicks: List[float] = []
+        self.temp_clicks: int = 0
+        self.empty_rclicks: int = 0
+        self.core_rclicks: Dict[int, List[float]] = {0: [], 1: [], 2: [], 3: []}
+        self.defrag_last_click: float = 0.0
+        self.kill_timestamps: List[float] = []
+
+        # Active timed modes / flags
+        self.god_mode_timer: float = 0.0
+        self.sudo_timer: float = 0.0
+        self.overvolt_timer: float = 0.0
+        self.coffee_timer: float = 0.0
+        self.matrix_timer: float = 0.0
+        self.rick_timer: float = 0.0
+        self.rick_beat_timer: float = 0.0
+        self.rick_step: int = 0
+        self.core404_timer: float = 0.0
+        self.core404_buff_timer: float = 0.0
+        self.zen_idle_timer: float = 0.0
+        self.zen_active: bool = False
+        self.meltdown_timer: float = 0.0
+        self.frenzy_timer: float = 0.0
+        self.nyan_timer: float = 0.0
+        self.phantom_core_timer: float = 0.0
+        self.turbo_locked: bool = False
+        self.rgb_mode: bool = False
+        self.potato_mode: bool = False
+        self.win95_mode: bool = False
+        self.gravity_mode: bool = False
+        self.mirror_mode: bool = False
+        self.visualizer_mode: bool = False
+        self.australia_cores: Set[int] = set()
+        self.void_yeet_used: bool = False
+        self.bsod_second_chance_used: bool = False
+        self.bsod_happy: bool = False
+        self.prank_bsod_timer: float = 0.0
+        self.ping_flash_timer: float = 0.0
+        self.over9000_timer: float = 0.0
+
+        # Overlays & sub-entities
+        self.bios_open: bool = False
+        self.bios_voltage: float = 1.25
+        self.bios_fan_curve: float = 1.0
+        self.dev_console_open: bool = False
+        self.taskmgr_open: bool = False
+        self.wirecut_open: bool = False
+        self.wirecut_safe_wire: str = "BLUE"
+        self.benchmark_timer: float = 0.0
+
+        # Mini-games & screen entities
+        self.pong_active: bool = False
+        self.pong_ball_x: float = 0.5
+        self.pong_ball_y: float = 0.5
+        self.pong_vx: float = 0.65
+        self.pong_vy: float = 0.42
+        self.pong_pad_y: float = 0.5
+        self.pong_ai_y: float = 0.5
+        self.pong_score: int = 0
+
+        self.snake_active: bool = False
+        self.snake_body: List[Tuple[int, int]] = [(5, 4), (4, 4), (3, 4)]
+        self.snake_dir: Tuple[int, int] = (1, 0)
+        self.snake_food: Tuple[int, int] = (9, 4)
+        self.snake_step_timer: float = 0.0
+        self.snake_eaten: int = 0
+
+        self.clippy_active: bool = False
+        self.clippy_x: float = SCREEN_W - 220
+        self.clippy_y: float = 110
+
+        self.dvd_active: bool = False
+        self.dvd_x: float = 320.0
+        self.dvd_y: float = 220.0
+        self.dvd_vx: float = 175.0
+        self.dvd_vy: float = 135.0
+        self.dvd_hue: float = 0.0
+
+        self.cat_active: bool = False
+        self.cat_x: float = 840.0
+        self.cat_dir: float = 1.0
+
+        self.goose_active: bool = False
+        self.goose_x: float = 950.0
+        self.goose_y: float = 180.0
+        self.goose_drag_pid: Optional[int] = None
+
+        self.credits_active: bool = False
+        self.credits_timer: float = 0.0
+        self.credits_lines: List[str] = [
+            "=== SILICON OVERLOAD // ARCHITECT CREDITS ===",
+            "KERNEL DESIGN & SCHEDULER: MUDINDA GAMES",
+            "THERMAL PHYSICS & SYNTH AUDIO: PYTHON + PYGAME",
+            "50/50 SECRET HUNTERS HALL OF FAME: YOU!",
+            "THANKS FOR KEEPING THE SILICON FROM MELTING!",
+        ]
+
+        # Matrix rain columns
+        self.matrix_drops: List[float] = [random.uniform(-SCREEN_H, 0) for _ in range(64)]
+
+    def unlock(self, sid: int, custom_toast: Optional[str] = None) -> None:
+        if not (1 <= sid <= 50):
+            return
+        first_time = sid not in self.unlocked
+        self.unlocked.add(sid)
+        title = SECRET_CATALOG.get(sid, f"Secret #{sid}")
+        msg = custom_toast or f"SECRET #{sid:02d}/50: {title}"
+        self.app.audio.play("secret")
+        self.app.spawn_popup(SCREEN_W * 0.5, 92, msg, (255, 215, 64))
+        if first_time:
+            self.app.log("SEC", f"Discovered {msg}", (255, 215, 64))
+            self.app.meta["unlocked_secrets"] = sorted(self.unlocked)
+            self.app._save_meta()
+        if len(self.unlocked) >= 50 and 50 not in self.unlocked:
+            pass
+        if len(self.unlocked) == 49 and 50 not in self.unlocked:
+            self.unlocked.add(50)
+            self.app.meta["unlocked_secrets"] = sorted(self.unlocked)
+            self.app.meta["architect_badge"] = True
+            self.app._save_meta()
+            self.app.spawn_popup(SCREEN_W * 0.5, 130, "50/50 MASTER: GOLDEN SILICON UNLOCKED!", (255, 215, 64))
+            self.app.log("SEC", "50/50 Secrets Discovered! Golden Silicon theme & CPU Architect badge unlocked!", (255, 215, 64))
+
+    def check_calendar_secrets(self) -> None:
+        now = datetime.now()
+        # #26: Midnight (00:00)
+        if now.hour == 0 and now.minute == 0:
+            self.app.set_theme("MIDNIGHT_HACKER")
+            self.unlock(26, "MIDNIGHT HACKER THEME ACTIVATED (00:00)!")
+        # #27: Friday Deploy
+        if now.weekday() == 4:
+            self.unlock(27, "FRIDAY DEPLOY CHAOS! Hotfix wave incoming!")
+            for p_name in ("HOTFIX_PROD_V2.exe", "ROLLBACK_MIGRATION.exe", "FRIDAY_DEPLOY.exe"):
+                if len(self.app.ready_queue) < 10:
+                    self.app.ready_queue.append(
+                        ProcessTask(
+                            pid=self.app.next_pid,
+                            name=p_name,
+                            kind="APP",
+                            cycles_left=26.0,
+                            cycles_total=26.0,
+                            ram_mb=512.0,
+                            heat_rate=4.8 * self.app.heat_scale,
+                            watts=28.0,
+                            priority=4,
+                            deadline=18.0,
+                            color=self.app.C["warn"],
+                        )
+                    )
+                    self.app.next_pid += 1
+
+    def on_key_down(self, event: pygame.event.Event) -> bool:
+        mods = pygame.key.get_mods()
+        # #18: SHIFT + ALT + DEL -> Emergency Task Manager
+        if (mods & pygame.KMOD_SHIFT) and (mods & pygame.KMOD_ALT) and event.key in (pygame.K_DELETE, pygame.K_BACKSPACE):
+            self.taskmgr_open = not self.taskmgr_open
+            if self.taskmgr_open:
+                self.unlock(18, "EMERGENCY TASK MANAGER (TIME FROZEN)!")
+            return True
+
+        # #29: M + V -> Audio Visualizer
+        keys = pygame.key.get_pressed()
+        if (keys[pygame.K_m] and event.key == pygame.K_v) or (keys[pygame.K_v] and event.key == pygame.K_m):
+            self.visualizer_mode = not self.visualizer_mode
+            self.unlock(29, "BIOS_DUMP AUDIO VISUALIZER TOGGLED!")
+            return True
+
+        # Konami sequence (#1)
+        self.key_history.append(event.key)
+        if len(self.key_history) > len(self.KONAMI_SEQ):
+            self.key_history.pop(0)
+        if self.key_history == self.KONAMI_SEQ:
+            self.key_history.clear()
+            self.god_mode_timer = 30.0
+            self.app.cycles += 500
+            self.app.total_cycles_earned += 500
+            self.unlock(1, "KONAMI CODE! GOD-MODE SILICON (30s) +500 CYC!")
+            return True
+
+        # Typing buffer for word codes
+        if event.unicode and event.unicode.isalnum():
+            self.text_buffer = (self.text_buffer + event.unicode.lower())[-20:]
+            self._evaluate_text_codes()
+
+        return False
+
+    def _evaluate_text_codes(self) -> None:
+        buf = self.text_buffer
+        matched = False
+
+        if buf.endswith("sudo"):
+            self.sudo_timer = 25.0
+            self.unlock(2, "SUDO GRANTED: Root kill without stability penalty (25s)!")
+            matched = True
+        elif buf.endswith("overvolt"):
+            self.overvolt_timer = 18.0
+            self.unlock(3, "OVERVOLT 200% SPEED + PURPLE LIGHTNING (18s)!")
+            matched = True
+        elif buf.endswith("bluescreen"):
+            self.prank_bsod_timer = 2.6
+            self.app.cycles += 150
+            self.unlock(4, "FAKE BSOD PRANK! ;) +150 CYC!")
+            matched = True
+        elif buf.endswith("coffee"):
+            self.coffee_timer = 16.0
+            self.unlock(5, "COFFEE ON MOTHERBOARD! +25% speed -> sticky keys!")
+            matched = True
+        elif buf.endswith("matrix"):
+            self.matrix_timer = 20.0
+            self.unlock(6, "MATRIX CODE RAIN ACTIVATED (20s)!")
+            matched = True
+        elif buf.endswith("rick") or buf.endswith("nevergonna"):
+            self.rick_timer = 18.0
+            self.rick_beat_timer = 0.0
+            if len(self.app.ready_queue) < 10:
+                self.app.ready_queue.insert(
+                    0,
+                    ProcessTask(
+                        pid=self.app.next_pid,
+                        name="rickroll.exe",
+                        kind="BG",
+                        cycles_left=20.0,
+                        cycles_total=20.0,
+                        ram_mb=256.0,
+                        heat_rate=2.2,
+                        watts=15.0,
+                        priority=2,
+                        deadline=25.0,
+                        color=(255, 120, 220),
+                    ),
+                )
+                self.app.next_pid += 1
+            self.unlock(7, "NEVER GONNA GIVE YOUR CPU UP! (rickroll.exe)")
+            matched = True
+        elif buf.endswith("666"):
+            self.unlock(8, "DOOM.EXE SUMMONED ACROSS ALL 4 CORES!")
+            for core in self.app.cores:
+                core.tasks.clear()
+                core.tasks.append(
+                    ProcessTask(
+                        pid=self.app.next_pid,
+                        name="doom.exe",
+                        kind="APP",
+                        cycles_left=40.0,
+                        cycles_total=40.0,
+                        ram_mb=666.0,
+                        heat_rate=6.66,
+                        watts=45.0,
+                        priority=4,
+                        deadline=30.0,
+                        color=(255, 64, 48),
+                    )
+                )
+            self.app.next_pid += 1
+            matched = True
+        elif buf.endswith("404"):
+            self.core404_timer = 10.0
+            self.core404_buff_timer = 0.0
+            if len(self.app.cores) > 2:
+                for tk in list(self.app.cores[2].tasks):
+                    self.app.used_ram_gb = max(1.0, self.app.used_ram_gb - tk.ram_mb / 1024.0)
+                    self.app.ready_queue.insert(0, tk)
+                self.app.cores[2].tasks.clear()
+            self.unlock(9, "404: CORE #3 NOT FOUND FOR 10 SECONDS!")
+            matched = True
+        elif buf.endswith("chill"):
+            for c in self.app.cores:
+                c.temp = 0.0
+                self.app.spawn_particles(150 + c.core_id * 200, 180, (160, 235, 255), 14)
+            self.unlock(10, "SUB-ZERO NITROGEN CHILL: ALL CORES 0.0°C!")
+            matched = True
+        elif buf.endswith("rgb"):
+            self.rgb_mode = not self.rgb_mode
+            self.unlock(30, "RGB GAMER LIGHTING (+10% IMAGINARY FPS)!")
+            matched = True
+        elif buf.endswith("potato"):
+            self.potato_mode = not self.potato_mode
+            self.unlock(31, "8-BIT POTATO GRAPHICS (-30% HEAT)!")
+            matched = True
+        elif buf.endswith("win95"):
+            self.win95_mode = not self.win95_mode
+            self.unlock(38, "WINDOWS 95 CLASSIC BEVEL MODE!")
+            matched = True
+        elif buf.endswith("dvd"):
+            self.dvd_active = not self.dvd_active
+            self.dvd_x, self.dvd_y = 320.0, 220.0
+            self.unlock(39, "BOUNCING DVD LOGO SPAWNED! Hit a corner for +5,000 CYC!")
+            matched = True
+        elif buf.endswith("gravity"):
+            self.gravity_mode = not self.gravity_mode
+            self.unlock(42, "QUEUE GRAVITY STACK TOGGLED!")
+            matched = True
+        elif buf.endswith("mirror"):
+            self.mirror_mode = not self.mirror_mode
+            self.unlock(43, "MIRROR LAYOUT FLIP TOGGLED!")
+            matched = True
+        elif buf.endswith("pacman"):
+            if len(self.app.ready_queue) < 10:
+                self.app.ready_queue.insert(
+                    0,
+                    ProcessTask(
+                        pid=self.app.next_pid,
+                        name="pacman.exe",
+                        kind="APP",
+                        cycles_left=22.0,
+                        cycles_total=22.0,
+                        ram_mb=256.0,
+                        heat_rate=2.5,
+                        watts=16.0,
+                        priority=3,
+                        deadline=25.0,
+                        color=(255, 230, 40),
+                    ),
+                )
+                self.app.next_pid += 1
+            self.unlock(44, "PACMAN.EXE SPAWNED! Eating bloatware in queue!")
+            matched = True
+        elif buf.endswith("nyan"):
+            self.nyan_timer = 16.0
+            self.unlock(47, "NYAN RAINBOW TRAIL ACTIVATED (16s)!")
+            matched = True
+        elif buf.endswith("credits"):
+            self.credits_active = True
+            self.credits_timer = 14.0
+            self.app.cycles += 100
+            self.unlock(49, "ARCADE CREDITS ROLLING IN LOG (+100 CYC)!")
+            matched = True
+
+        if matched:
+            self.text_buffer = ""
+
+    def update(self, dt: float) -> None:
+        app = self.app
+        self.god_mode_timer = max(0.0, self.god_mode_timer - dt)
+        self.sudo_timer = max(0.0, self.sudo_timer - dt)
+        self.overvolt_timer = max(0.0, self.overvolt_timer - dt)
+        self.coffee_timer = max(0.0, self.coffee_timer - dt)
+        self.matrix_timer = max(0.0, self.matrix_timer - dt)
+        self.nyan_timer = max(0.0, self.nyan_timer - dt)
+        self.prank_bsod_timer = max(0.0, self.prank_bsod_timer - dt)
+        self.ping_flash_timer = max(0.0, self.ping_flash_timer - dt)
+        self.over9000_timer = max(0.0, self.over9000_timer - dt)
+
+        if self.phantom_core_timer > 0.0:
+            self.phantom_core_timer = max(0.0, self.phantom_core_timer - dt)
+            if self.phantom_core_timer == 0.0 and len(app.cores) > 4:
+                extra = app.cores.pop()
+                for tk in extra.tasks:
+                    app.used_ram_gb = max(1.0, app.used_ram_gb - tk.ram_mb / 1024.0)
+                    app.ready_queue.insert(0, tk)
+                app.log("INFO", "Phantom Core #5 phased out of silicon.", app.C["muted"])
+
+        if self.core404_timer > 0.0:
+            self.core404_timer = max(0.0, self.core404_timer - dt)
+            if self.core404_timer == 0.0:
+                self.core404_buff_timer = 15.0
+                app.log("INFO", "Core #3 restored from 404 void with 2x clock boost (15s)!", app.C["good"])
+        else:
+            self.core404_buff_timer = max(0.0, self.core404_buff_timer - dt)
+
+        # #7: Rickroll chiptune pulse
+        if self.rick_timer > 0.0:
+            self.rick_timer = max(0.0, self.rick_timer - dt)
+            self.rick_beat_timer -= dt
+            if self.rick_beat_timer <= 0.0:
+                self.rick_beat_timer = 0.24
+                app.audio.play("rick_a" if self.rick_step % 2 == 0 else "rick_b")
+                self.rick_step += 1
+
+        # #6: Matrix rain update
+        if self.matrix_timer > 0.0:
+            for i in range(len(self.matrix_drops)):
+                self.matrix_drops[i] += 260.0 * dt
+                if self.matrix_drops[i] > SCREEN_H:
+                    self.matrix_drops[i] = random.uniform(-160.0, -10.0)
+
+        # #49: Arcade credits scroll
+        if self.credits_active:
+            self.credits_timer -= dt
+            if self.credits_timer <= 0.0:
+                self.credits_active = False
+
+        # #46: Synthetic benchmark stress test
+        if self.benchmark_timer > 0.0:
+            self.benchmark_timer = max(0.0, self.benchmark_timer - dt)
+            for c in app.cores:
+                c.temp = min(app.critical_temp - 1.5, c.temp + 4.5 * dt)
+                c.load_pct = 99.0
+            if self.benchmark_timer == 0.0:
+                bonus = int(app.stability * 2.5)
+                app.cycles += bonus
+                app.total_cycles_earned += bonus
+                app.spawn_popup(SCREEN_W * 0.5, 220, f"BENCHMARK PASSED +{bonus} CYC!", app.C["good"])
+                app.log("INFO", f"Synthetic benchmark survived! Awarded +{bonus} CYC.", app.C["good"])
+
+        if app.screen_state != "PLAYING":
+            return
+
+        # #1: God-Mode Silicon infinite cooling + passive cycles
+        if self.god_mode_timer > 0.0:
+            for c in app.cores:
+                c.temp = max(25.0, c.temp - 25.0 * dt)
+            app.cycles += int(18 * dt)
+
+        # #21: Idle all 4 cores for 15s -> Zen Mode
+        if all(len(c.tasks) == 0 for c in app.cores):
+            self.zen_idle_timer += dt
+            if self.zen_idle_timer >= 15.0 and not self.zen_active:
+                self.zen_active = True
+                app.audio.play("zen")
+                self.unlock(21, "ZEN MODE UNLOCKED: Peaceful Silicon Harmony!")
+        else:
+            self.zen_idle_timer = 0.0
+            self.zen_active = False
+
+        # #22: Temp between 98.0 and 99.9 for 10s -> Edge of Meltdown
+        mx_t = app.max_core_temp
+        if 98.0 <= mx_t <= 99.9:
+            self.meltdown_timer += dt
+            if self.meltdown_timer >= 10.0:
+                self.meltdown_timer = 0.0
+                app.critical_temp += 5.0
+                self.unlock(22, "EDGE OF MELTDOWN! Thermal limit permanently +5°C!")
+        else:
+            self.meltdown_timer = max(0.0, self.meltdown_timer - dt * 0.5)
+
+        # #24: Run 4 identical .exe processes at once -> Quad-Channel Synergy
+        first_names = [c.tasks[0].name for c in app.cores[:4] if c.tasks]
+        if len(first_names) == 4 and len(set(first_names)) == 1:
+            if 24 not in self.unlocked:
+                self.unlock(24, "QUAD-CHANNEL SYNERGY! 4 identical tasks running +50% speed!")
+
+        # #25: Survive at <= 1.5% stability
+        if 0.0 < app.stability <= 1.5 and 25 not in self.unlocked:
+            app.stability = min(100.0, app.stability + 25.0)
+            self.unlock(25, "MIRACLE RECOVERY AT 1%! +25% Stability restored!")
+
+        # #17: Golden bitcoin_miner.exe passive cycles
+        for c in app.cores:
+            for tk in c.tasks:
+                if tk.name == "bitcoin_miner.exe":
+                    app.cycles += 1 if random.random() < 12.0 * dt else 0
+
+        # #44: pacman.exe eats adjacent bloatware in queue
+        pac_idx = next((i for i, p in enumerate(app.ready_queue) if p.name == "pacman.exe"), None)
+        if pac_idx is not None and random.random() < 2.2 * dt:
+            for adj in (pac_idx - 1, pac_idx + 1):
+                if 0 <= adj < len(app.ready_queue) and app.ready_queue[adj].kind == "BG":
+                    eaten = app.ready_queue.pop(adj)
+                    app.cycles += 20
+                    app.spawn_popup(960, 180, f"WAKA! Ate {eaten.name} +20c", (255, 230, 40))
+                    break
+
+        # #33: cat.exe walker across Ready Queue
+        if self.cat_active:
+            self.cat_x += self.cat_dir * 52.0 * dt
+            if self.cat_x > 1210:
+                self.cat_dir = -1.0
+            elif self.cat_x < 840:
+                self.cat_dir = 1.0
+        elif random.random() < 0.012 * dt:
+            self.cat_active = True
+            self.cat_x = 850.0
+
+        # #34: goose.exe dragging selected process
+        if self.goose_active:
+            self.goose_x += math.cos(app.uptime * 2.7) * 110.0 * dt
+            self.goose_y += math.sin(app.uptime * 3.3) * 75.0 * dt
+            self.goose_x = max(780.0, min(1220.0, self.goose_x))
+            self.goose_y = max(90.0, min(390.0, self.goose_y))
+            if app.ready_queue and random.random() < 1.5 * dt:
+                app.selected_pid = random.choice(app.ready_queue).pid
+        elif random.random() < 0.010 * dt:
+            self.goose_active = True
+            app.audio.play("honk")
+
+        # #39: Bouncing DVD logo
+        if self.dvd_active:
+            self.dvd_hue = (self.dvd_hue + 90.0 * dt) % 360.0
+            self.dvd_x += self.dvd_vx * dt
+            self.dvd_y += self.dvd_vy * dt
+            hit_x = False
+            hit_y = False
+            if self.dvd_x <= 20:
+                self.dvd_x = 20
+                self.dvd_vx = abs(self.dvd_vx)
+                hit_x = True
+            elif self.dvd_x >= SCREEN_W - 110:
+                self.dvd_x = SCREEN_W - 110
+                self.dvd_vx = -abs(self.dvd_vx)
+                hit_x = True
+            if self.dvd_y <= 60:
+                self.dvd_y = 60
+                self.dvd_vy = abs(self.dvd_vy)
+                hit_y = True
+            elif self.dvd_y >= SCREEN_H - 54:
+                self.dvd_y = SCREEN_H - 54
+                self.dvd_vy = -abs(self.dvd_vy)
+                hit_y = True
+            if hit_x and hit_y:
+                app.cycles += 5000
+                app.total_cycles_earned += 5000
+                app.spawn_popup(self.dvd_x + 40, self.dvd_y, "DVD CORNER HIT! +5,000 CYC!", (255, 215, 64))
+                app.log("SEC", "DVD Logo hit an exact corner! +5,000 Clock Cycles!", (255, 215, 64))
+
+        # #15: Mini-Pong inside telemetry panel
+        if self.pong_active:
+            self.pong_ball_x += self.pong_vx * dt
+            self.pong_ball_y += self.pong_vy * dt
+            if self.pong_ball_y <= 0.08 or self.pong_ball_y >= 0.92:
+                self.pong_vy = -self.pong_vy
+            self.pong_ai_y += max(-0.85 * dt, min(0.85 * dt, self.pong_ball_y - self.pong_ai_y))
+            if self.pong_ball_x <= 0.12 and abs(self.pong_ball_y - self.pong_pad_y) <= 0.22:
+                self.pong_vx = abs(self.pong_vx)
+                self.pong_score += 1
+                app.cycles += 10
+            elif self.pong_ball_x >= 0.88 and abs(self.pong_ball_y - self.pong_ai_y) <= 0.22:
+                self.pong_vx = -abs(self.pong_vx)
+            elif self.pong_ball_x < 0.0 or self.pong_ball_x > 1.0:
+                self.pong_ball_x, self.pong_ball_y = 0.5, 0.5
+                self.pong_vx = 0.65 if self.pong_vx < 0 else -0.65
+
+        # #28: Memory Snake mini-game
+        if self.snake_active:
+            self.snake_step_timer += dt
+            if self.snake_step_timer >= 0.14:
+                self.snake_step_timer = 0.0
+                hx, hy = self.snake_body[0]
+                nx = (hx + self.snake_dir[0]) % 16
+                ny = (hy + self.snake_dir[1]) % 9
+                if (nx, ny) in self.snake_body:
+                    self.snake_active = False
+                    app.log("INFO", f"Memory Snake finished ({self.snake_eaten} RAM blocks defragged).", app.C["good"])
+                else:
+                    self.snake_body.insert(0, (nx, ny))
+                    if (nx, ny) == self.snake_food:
+                        self.snake_eaten += 1
+                        app.fragmented_ram_gb = max(0.0, app.fragmented_ram_gb - 0.35)
+                        app.cycles += 15
+                        self.snake_food = (random.randint(0, 15), random.randint(0, 8))
+                    else:
+                        self.snake_body.pop()
+
+        self.frenzy_timer = max(0.0, self.frenzy_timer - dt)
+
+
+# ==============================================================================
 # MAIN GAME ENGINE
 # ==============================================================================
 class SiliconOverloadApp:
@@ -621,11 +1263,17 @@ class SiliconOverloadApp:
         self.audio = ProceduralAudioEngine()
         self.audio.enabled_sfx = bool(self.meta.get("sfx", True))
         self.audio.enabled_ambience = bool(self.meta.get("ambience", False))
+        self.poll_timer = 0.0
+        self.last_logged_update_ver: Optional[str] = None
 
         self.updater = AutoUpdater(
             script_path=os.path.abspath(__file__) if "__file__" in globals() else os.path.join(BASE_DIR, "silicon_overload.py"),
             current_version=APP_VERSION,
             manifest_url=REMOTE_MANIFEST_URL,
+        )
+        self.updater.configure_auto_update(
+            enabled=bool(self.meta.get("auto_update", False)),
+            save_choice=bool(self.meta.get("save_auto_update_option", False)),
         )
         self.updater.set_degrade_callback(
             lambda warn_msg: self.log("WARN", warn_msg, self.C["warn"])
@@ -661,6 +1309,7 @@ class SiliconOverloadApp:
         self.av_enemies: List[AVEnemy] = []
         self.av_next_eid = 1
 
+        self.secrets = SecretManager(self)
         self.init_run_state()
 
     def _load_meta(self) -> Dict[str, object]:
@@ -676,6 +1325,8 @@ class SiliconOverloadApp:
             "show_fps": True,
             "window_scale": 1.0,
             "fullscreen": False,
+            "auto_update": False,
+            "save_auto_update_option": False,
         }
         try:
             if os.path.exists(SAVE_FILE_PATH):
@@ -772,6 +1423,12 @@ class SiliconOverloadApp:
 
         self.popups.clear()
         self.particles.clear()
+        if hasattr(self, "secrets"):
+            self.secrets.void_yeet_used = False
+            self.secrets.bsod_second_chance_used = False
+            self.secrets.bsod_happy = False
+            self.secrets.australia_cores.clear()
+            self.secrets.check_calendar_secrets()
 
         self.log("INFO", f"Booted {APP_TITLE} [{preset['label']}] — Ready for scheduling.", self.C["accent"])
         for _ in range(4):
@@ -885,12 +1542,26 @@ class SiliconOverloadApp:
     def assign_proc_to_core(self, proc: ProcessTask, core_idx: int) -> bool:
         if not (0 <= core_idx < len(self.cores)):
             return False
+        if core_idx == 2 and self.secrets.core404_timer > 0.0:
+            self.log("ERR", "HTTP 404: Core #3 is currently missing!", self.C["bad"])
+            return False
         if proc not in self.ready_queue:
             return False
         core = self.cores[core_idx]
         if len(core.tasks) >= 2:
             self.log("WARN", f"Core #{core_idx + 1} queue full (max 2 concurrent threads).", self.C["warn"])
             return False
+
+        # #20: Dragging malware onto antivirus_scan.exe vaporizes malware immediately
+        if proc.kind == "MALWARE" and any(t.name == "antivirus_scan.exe" for t in core.tasks):
+            self.ready_queue.remove(proc)
+            if self.selected_pid == proc.pid:
+                self.selected_pid = self.ready_queue[0].pid if self.ready_queue else None
+            self.cycles += 90
+            self.total_cycles_earned += 90
+            self.spawn_particles(150 + core_idx * 195, 190, (220, 90, 255), 20)
+            self.secrets.unlock(20, "ANTIVIRUS CHAIN VAPORIZER! +90 CYC!")
+            return True
 
         needed_gb = proc.ram_mb / 1024.0
         free_gb = self.total_ram_gb - (self.used_ram_gb + self.fragmented_ram_gb)
@@ -945,11 +1616,24 @@ class SiliconOverloadApp:
             self.spawn_popup(1040, 240, f"MALWARE KILLED +{reward} CYC", self.C["good"])
             self.log("INFO", f"Terminated malware {proc.name} for +{reward} CYC!", self.C["good"])
         else:
-            penalty = 7.5 if proc.kind == "APP" else 3.5
-            self.stability = max(0.0, self.stability - penalty)
-            self.audio.play("kill")
-            self.spawn_popup(1040, 240, f"KILLED -{penalty:.1f}% STAB", self.C["bad"])
-            self.log("WARN", f"Killed {proc.name} (-{penalty:.1f}% stability, RAM fragmented).", self.C["bad"])
+            now_t = time.monotonic()
+            if proc.kind == "BG":
+                self.secrets.kill_timestamps = [t for t in self.secrets.kill_timestamps if now_t - t <= 5.0] + [now_t]
+                if len(self.secrets.kill_timestamps) >= 10:
+                    self.secrets.kill_timestamps.clear()
+                    self.secrets.frenzy_timer = 15.0
+                    self.secrets.unlock(23, "BLOATWARE PURGE FRENZY! 2x Score Multiplier (15s)!")
+
+            if self.secrets.sudo_timer > 0.0:
+                self.audio.play("kill")
+                self.spawn_popup(1040, 240, "SUDO KILL (0% PENALTY)", self.C["good"])
+                self.log("INFO", f"sudo kill -9 {proc.name} (protected stability).", self.C["good"])
+            else:
+                penalty = 7.5 if proc.kind == "APP" else 3.5
+                self.stability = max(0.0, self.stability - penalty)
+                self.audio.play("kill")
+                self.spawn_popup(1040, 240, f"KILLED -{penalty:.1f}% STAB", self.C["bad"])
+                self.log("WARN", f"Killed {proc.name} (-{penalty:.1f}% stability, RAM fragmented).", self.C["bad"])
 
     def trigger_fan_boost(self) -> None:
         if self.fan_boost_cd > 0.0:
@@ -1086,6 +1770,10 @@ class SiliconOverloadApp:
             self.overclock_lvl += 1
             self.spawn_popup(220, 630, f"CLOCK LVL {self.overclock_lvl}", self.C["accent"])
             self.log("INFO", f"Upgraded Core Clock multiplier to Lv.{self.overclock_lvl}.", self.C["accent"])
+            if self.overclock_lvl >= 5:
+                self.secrets.over9000_timer = 3.0
+                self.spawn_particles(220, 320, (255, 215, 64), 26)
+                self.secrets.unlock(40, "IT'S OVER 9000! MAX OVERCLOCK ACHIEVED!")
         elif key == "cooling":
             self.cooling_lvl += 1
             self.spawn_popup(450, 630, f"COOLING LVL {self.cooling_lvl}", self.C["good"])
@@ -1144,17 +1832,27 @@ class SiliconOverloadApp:
         self._save_meta()
 
     def update(self, dt: float) -> None:
+        self.poll_timer += dt
+        if self.poll_timer >= 1.0:
+            self.poll_timer -= 1.0
+            snap = self.updater.snapshot()
+            if snap["status"] not in ("CHECKING", "DOWNLOADING", "DEGRADING", "READY_RESTART"):
+                self.updater.check_async(show_overlay=False)
+            if snap["status"] == "AVAILABLE" and snap["remote_version"] != self.last_logged_update_ver:
+                self.last_logged_update_ver = str(snap["remote_version"])
+                self.log("INFO", f"new version detected, auto-update? (v{snap['remote_version']})", self.C["accent"])
+
         for pop in list(self.popups):
             pop.y -= 28.0 * dt
             pop.life -= dt
             if pop.life <= 0:
                 self.popups.remove(pop)
-        for pt in list(self.particles):
-            pt.x += pt.vx * dt
-            pt.y += pt.vy * dt
-            pt.life -= dt
-            if pt.life <= 0:
-                self.particles.remove(pt)
+        self.popups.clear()
+        self.particles.clear()
+        self.secrets.update(dt)
+
+        if self.secrets.taskmgr_open or self.secrets.wirecut_open:
+            return
 
         if self.screen_state == "BOOT":
             self.audio.sync_ambience(False)
@@ -1216,11 +1914,25 @@ class SiliconOverloadApp:
 
         # Core simulation
         clock_mult = 1.0 + 0.16 * self.overclock_lvl
-        cool_rate = 3.2 + 1.35 * self.cooling_lvl + (8.5 if self.fan_boost_timer > 0.0 else 0.0)
+        if self.secrets.overvolt_timer > 0.0:
+            clock_mult *= 2.0
+        if self.secrets.coffee_timer > 8.0:
+            clock_mult *= 1.25
+        elif self.secrets.coffee_timer > 0.0:
+            clock_mult *= 0.72
+        first_names = [c.tasks[0].name for c in self.cores[:4] if c.tasks]
+        if len(first_names) == 4 and len(set(first_names)) == 1:
+            clock_mult *= 1.5
+
+        turbo_bonus = 11.0 if self.secrets.turbo_locked else 0.0
+        cool_rate = (3.2 + 1.35 * self.cooling_lvl + (8.5 if self.fan_boost_timer > 0.0 else 0.0) + turbo_bonus) * self.secrets.bios_fan_curve
 
         for idx, core in enumerate(self.cores):
+            if idx == 2 and self.secrets.core404_timer > 0.0:
+                continue
             core.context_switch_cd = max(0.0, core.context_switch_cd - dt)
             throttle = self._throttle_factor(core.temp)
+            core_speed = clock_mult * (2.0 if (idx == 2 and self.secrets.core404_buff_timer > 0.0) else 1.0)
 
             if core.context_switch_cd > 0.0 or not core.tasks:
                 core.load_pct = max(0.0, core.load_pct - 45.0 * dt)
@@ -1228,12 +1940,13 @@ class SiliconOverloadApp:
             else:
                 share = 1.0 / len(core.tasks)
                 core.load_pct = min(100.0, len(core.tasks) * 52.0 * throttle)
-                core.watts = 8.0 + sum(t.watts * share for t in core.tasks) * (1.0 + 0.12 * self.overclock_lvl)
+                core.watts = (8.0 + sum(t.watts * share for t in core.tasks) * (1.0 + 0.12 * self.overclock_lvl)) * (self.secrets.bios_voltage / 1.25)
 
                 for tk in list(core.tasks):
-                    work_done = 14.5 * clock_mult * throttle * share * dt
+                    work_done = 14.5 * core_speed * throttle * share * dt
                     tk.cycles_left -= work_done
-                    core.temp += tk.heat_rate * share * dt
+                    heat_mult = 2.0 if self.secrets.overvolt_timer > 0.0 else (0.7 if self.secrets.potato_mode else 1.0)
+                    core.temp += tk.heat_rate * heat_mult * share * dt
 
                     if tk.kind == "MALWARE":
                         self.stability = max(0.0, self.stability - 1.15 * share * dt)
@@ -1242,7 +1955,8 @@ class SiliconOverloadApp:
                         core.tasks.remove(tk)
                         self.used_ram_gb = max(1.0, self.used_ram_gb - tk.ram_mb / 1024.0)
                         self.completed_count += 1
-                        earned = int((22 + tk.priority * 8) * self.score_mult)
+                        frenzy_m = 2.0 if self.secrets.frenzy_timer > 0.0 else 1.0
+                        earned = int((22 + tk.priority * 8) * self.score_mult * frenzy_m)
                         self.cycles += earned
                         self.total_cycles_earned += earned
                         self.stability = min(100.0, self.stability + 1.4)
@@ -1422,6 +2136,8 @@ class SiliconOverloadApp:
         if self.updater.snapshot()["overlay_open"]:
             self.render_updater_overlay(canvas, mpos)
 
+        self.render_secrets_overlay(canvas, mpos)
+
         if self.tooltip_lines and not self.updater.snapshot()["overlay_open"]:
             self.render_tooltip(canvas, mpos)
 
@@ -1452,10 +2168,21 @@ class SiliconOverloadApp:
 
     def render_title(self, surf: pygame.Surface, mpos: Tuple[int, int]) -> None:
         surf.fill(self.C["bg"])
+        logo_r = pygame.Rect(64, 44, 520, 38)
+        self.ui_rects["cpu_logo"] = logo_r
         surf.blit(self.font_xl.render(APP_TITLE, True, self.C["accent"]), (64, 48))
+
+        ver_r = pygame.Rect(64, 86, 160, 22)
+        self.ui_rects["version_label"] = ver_r
         surf.blit(
             self.font_md.render(f"Version {APP_VERSION} // Multi-Core Scheduler, Thermal Curves & Auto-Updater", True, self.C["muted"]),
             (64, 88),
+        )
+        if self.meta.get("architect_badge"):
+            surf.blit(self.font_md.render("[CPU ARCHITECT 50/50]", True, (255, 215, 64)), (610, 54))
+        surf.blit(
+            self.font_xs.render(f"Secrets Discovered: {len(self.secrets.unlocked)} / 50", True, (255, 215, 64)),
+            (664, 586),
         )
 
         # Difficulty preset cards
@@ -1519,41 +2246,77 @@ class SiliconOverloadApp:
         stab_col = self.C["good"] if self.stability > 55 else (self.C["warn"] if self.stability > 28 else self.C["bad"])
         surf.blit(self.font_md.render(f"STAB: {self.stability:.1f}%", True, stab_col), (165, 24))
         psu_col = self.C["bad"] if self.total_watts > self.psu_limit_watts else self.C["text"]
+        psu_r = pygame.Rect(318, 18, 175, 28)
+        self.ui_rects["psu_readout"] = psu_r
         surf.blit(self.font_md.render(f"PSU: {self.total_watts:.0f}/{self.psu_limit_watts:.0f}W", True, psu_col), (320, 24))
+        if self.total_watts > self.psu_limit_watts:
+            wire_r = pygame.Rect(488, 18, 22, 26)
+            self.ui_rects["sparking_wire"] = wire_r
+            pygame.draw.line(surf, (255, 64, 64), (wire_r.x + 3, wire_r.y + 4), (wire_r.right - 3, wire_r.bottom - 4), 3)
+
         ram_used = self.used_ram_gb + self.fragmented_ram_gb
+        ram_r = pygame.Rect(512, 18, 170, 28)
+        self.ui_rects["ram_bar"] = ram_r
         surf.blit(self.font_md.render(f"RAM: {ram_used:.1f}/{self.total_ram_gb:.0f}GB", True, self.C["accent_2"]), (515, 24))
 
-        if self.boss_name:
-            surf.blit(self.font_sm.render(f"BOSS: {self.boss_name} ({self.boss_timer:.1f}s)", True, self.C["warn"]), (710, 25))
+        temp_r = pygame.Rect(688, 18, 130, 28)
+        self.ui_rects["temp_readout"] = temp_r
+        surf.blit(self.font_sm.render(f"PKG:{self.max_core_temp:.1f}°C", True, self.C["warn"]), (692, 25))
+        if self.secrets.temp_clicks >= 10:
+            ln2_r = pygame.Rect(822, 17, 74, 28)
+            self.ui_rects["ln2_dump"] = ln2_r
+            pygame.draw.rect(surf, (22, 62, 92), ln2_r, border_radius=4)
+            surf.blit(self.font_xs.render("LN2 DUMP", True, (150, 235, 255)), (ln2_r.x + 8, ln2_r.y + 8))
+
+        if self.boss_name and self.secrets.temp_clicks < 10:
+            surf.blit(self.font_sm.render(f"BOSS: {self.boss_name} ({self.boss_timer:.1f}s)", True, self.C["warn"]), (824, 25))
 
         if self.meta.get("show_fps", True):
-            fps_s = self.font_xs.render(f"FPS:{int(self.clock.get_fps())}", True, self.C["muted"])
-            surf.blit(fps_s, (SCREEN_W - 245, 25))
-
-        # Discreet secret ANTIVIRUS button tucked subtly into the top bar
-        av_btn = pygame.Rect(SCREEN_W - 204, 17, 80, 28)
-        self.ui_rects["secret_antivirus"] = av_btn
-        pygame.draw.rect(surf, (24, 14, 34), av_btn, border_radius=4)
-        pygame.draw.rect(surf, (92, 42, 128), av_btn, width=1, border_radius=4)
-        av_t = self.font_xs.render("ANTIVIRUS", True, (148, 86, 196))
-        surf.blit(av_t, av_t.get_rect(center=av_btn.center))
-
-        pause_btn = pygame.Rect(SCREEN_W - 115, 15, 90, 32)
-        self.ui_rects["pause_btn"] = pause_btn
-        pygame.draw.rect(surf, self.C["panel_alt"], pause_btn, border_radius=5)
-        pygame.draw.rect(surf, self.C["border"], pause_btn, width=1, border_radius=5)
-        pt = self.font_sm.render("PAUSE [P]", True, self.C["text"])
-        surf.blit(pt, pt.get_rect(center=pause_btn.center))
-
-        # 4 CPU Cores
+        # 4 CPU Cores (supports Mirror Mode #43 and Phantom Core #48)
+        core_base_x = 468 if self.secrets.mirror_mode else 14
+        core_w = 152 if len(self.cores) > 4 else 192
+        core_step = 160 if len(self.cores) > 4 else 202
         for i, core in enumerate(self.cores):
-            cr = pygame.Rect(14 + i * 202, 68, 192, 232)
-            self.ui_rects[f"core_{i}"] = cr
-            t_col = self.C["bad"] if core.temp >= self.throttle_start_temp else (self.C["warn"] if core.temp >= 68 else self.C["good"])
-            pygame.draw.rect(surf, self.C["panel"], cr, border_radius=6)
-            pygame.draw.rect(surf, t_col if core.temp >= self.throttle_start_temp else self.C["border"], cr, width=2 if core.temp >= self.throttle_start_temp else 1, border_radius=6)
+            if i == 2 and self.secrets.core404_timer > 0.0:
+                cr = pygame.Rect(core_base_x + i * core_step, 68, core_w, 232)
+                pygame.draw.rect(surf, self.C["bg"], cr, border_radius=6)
+                pygame.draw.rect(surf, self.C["bad"], cr, width=1, border_radius=6)
+                surf.blit(self.font_md.render("404 NOT FOUND", True, self.C["bad"]), (cr.x + 14, cr.y + 95))
+                continue
 
-            surf.blit(self.font_md.render(f"CORE #{i + 1}", True, self.C["accent"]), (cr.x + 12, cr.y + 10))
+            cr = pygame.Rect(core_base_x + i * core_step, 68, core_w, 232)
+            self.ui_rects[f"core_{i}"] = cr
+            is_gold = (
+                len([c.tasks[0].name for c in self.cores[:4] if c.tasks]) == 4
+                and len({c.tasks[0].name for c in self.cores[:4] if c.tasks}) == 1
+            )
+            rgb_col = pygame.Color(0)
+            rgb_col.hsva = ((self.uptime * 120 + i * 45) % 360, 85, 100, 100)
+            t_col = (
+                (255, 215, 64)
+                if is_gold
+                else (
+                    (rgb_col.r, rgb_col.g, rgb_col.b)
+                    if self.secrets.rgb_mode
+                    else (self.C["bad"] if core.temp >= self.throttle_start_temp else (self.C["warn"] if core.temp >= 68 else self.C["good"]))
+                )
+            )
+            pygame.draw.rect(surf, self.C["panel"], cr, border_radius=0 if self.secrets.win95_mode else 6)
+            pygame.draw.rect(
+                surf,
+                t_col if (core.temp >= self.throttle_start_temp or is_gold or self.secrets.rgb_mode) else self.C["border"],
+                cr,
+                width=2 if (core.temp >= self.throttle_start_temp or is_gold or self.secrets.rgb_mode) else 1,
+                border_radius=0 if self.secrets.win95_mode else 6,
+            )
+
+            # #35: SOS Morse code LED on Core 0 when stability < 15%
+            if i == 0 and self.stability < 15.0:
+                sos_on = int(self.uptime * 6) % 2 == 0
+                pygame.draw.circle(surf, (255, 50, 50) if sos_on else (70, 20, 20), (cr.right - 14, cr.y + 16), 5)
+
+            lbl_y = cr.bottom - 26 if i in self.secrets.australia_cores else cr.y + 10
+            surf.blit(self.font_md.render(f"CORE #{i + 1}", True, self.C["accent"]), (cr.x + 12, lbl_y))
             surf.blit(self.font_sm.render(f"{core.temp:.1f}°C  {core.watts:.0f}W", True, t_col), (cr.x + 12, cr.y + 34))
             thr = self._throttle_factor(core.temp)
             if thr < 0.99:
@@ -1570,27 +2333,40 @@ class SiliconOverloadApp:
                     surf.blit(self.font_xs.render(f"{tk.name} (P{tk.priority})", True, tk.color), (cr.x + 16, ty + 6))
                     bar_w = cr.w - 32
                     pygame.draw.rect(surf, self.C["bg"], (cr.x + 16, ty + 28, bar_w, 8), border_radius=3)
-                    pygame.draw.rect(surf, tk.color, (cr.x + 16, ty + 28, int(bar_w * tk.progress), 8), border_radius=3)
+                    fill_w = int(bar_w * tk.progress)
+                    if self.secrets.nyan_timer > 0.0 and fill_w > 0:
+                        for seg in range(0, fill_w, 6):
+                            nc = pygame.Color(0)
+                            nc.hsva = ((seg * 8 + self.uptime * 300) % 360, 90, 100, 100)
+                            pygame.draw.rect(surf, (nc.r, nc.g, nc.b), (cr.x + 16 + seg, ty + 28, min(6, fill_w - seg), 8))
+                    else:
+                        pygame.draw.rect(surf, tk.color, (cr.x + 16, ty + 28, fill_w, 8), border_radius=3)
                     surf.blit(self.font_xs.render("R-Click: Preempt", True, self.C["muted"]), (cr.x + 16, ty + 40))
                     ty += 64
 
+            # #3: Purple lightning arcs during overvolt
+            if self.secrets.overvolt_timer > 0.0:
+                lx1 = cr.x + random.randint(12, cr.w - 12)
+                lx2 = cr.x + random.randint(12, cr.w - 12)
+                pygame.draw.line(surf, (205, 110, 255), (lx1, cr.y + 8), (lx2, cr.bottom - 8), 2)
+
             if cr.collidepoint(mpos):
                 self.tooltip_lines = [
-                    f"Core #{i + 1} | Temp: {core.temp:.1f}°C | Load: {core.load_pct:.0f}%",
-                    f"Power: {core.watts:.1f}W | Clock Factor: {thr:.2f}x",
-                    "Left-Click / Drop: Assign selected/dragged task",
-                    "Right-Click: Preempt running task back to queue",
-                ]
+        # Gap next to Core 3 for Phantom Core #48
+        if len(self.cores) == 4 and not self.secrets.mirror_mode:
+            self.ui_rects["phantom_gap"] = pygame.Rect(806, 68, 16, 232)
 
-        # Ready Queue panel
-        q_rect = pygame.Rect(822, 68, 444, 344)
-        pygame.draw.rect(surf, self.C["panel"], q_rect, border_radius=6)
-        pygame.draw.rect(surf, self.C["border"], q_rect, width=1, border_radius=6)
-        surf.blit(self.font_md.render(f"READY QUEUE ({len(self.ready_queue)}/10)", True, self.C["text"]), (836, 80))
+        # Ready Queue panel (supports Mirror Mode #43 & Gravity Stack #42)
+        q_x = 14 if self.secrets.mirror_mode else 822
+        q_rect = pygame.Rect(q_x, 68, 444, 344)
+        pygame.draw.rect(surf, self.C["panel"], q_rect, border_radius=0 if self.secrets.win95_mode else 6)
+        pygame.draw.rect(surf, self.C["border"], q_rect, width=1, border_radius=0 if self.secrets.win95_mode else 6)
+        surf.blit(self.font_md.render(f"READY QUEUE ({len(self.ready_queue)}/10)", True, self.C["text"]), (q_x + 14, 80))
 
-        qy = 108
-        for proc in self.ready_queue[:7]:
-            pr = pygame.Rect(834, qy, 420, 36)
+        visible_procs = self.ready_queue[:7]
+        qy = (q_rect.bottom - 14 - len(visible_procs) * 41) if self.secrets.gravity_mode else 108
+        for proc in visible_procs:
+            pr = pygame.Rect(q_x + 12, qy, 420, 36)
             self.ui_rects[f"qproc_{proc.pid}"] = pr
             sel = proc.pid == self.selected_pid
             pygame.draw.rect(surf, self.C["panel_alt"] if sel else self.C["bg"], pr, border_radius=4)
@@ -1607,71 +2383,77 @@ class SiliconOverloadApp:
                     f"Power: {proc.watts:.0f}W | SLA Deadline: {proc.deadline:.1f}s",
                     "Drag to Core or press 1-4 to run; K to kill",
                 ]
-            qy += 41
-
-        # Action & Upgrade buttons
+        # Action & Upgrade buttons (including #32 TURBO button after 50 completions)
         act_specs = [
-            ("fan_boost", f"FAN BOOST [SPACE] ({self.fan_boost_cd:.1f}s)" if self.fan_boost_cd > 0 else "FAN BOOST [SPACE]", 822, 422, 216),
-            ("defrag_btn", f"DEFRAG [D] ({self.defrag_cd:.1f}s)" if self.defrag_cd > 0 else f"DEFRAG [D] ({self.fragmented_ram_gb:.1f}GB)", 1050, 422, 216),
-            ("kill_btn", "KILL TASK [K]", 822, 464, 444),
+            ("fan_boost", f"FAN BOOST [SPACE] ({self.fan_boost_cd:.1f}s)" if self.fan_boost_cd > 0 else "FAN BOOST [SPACE]", q_x, 422, 216),
+            ("defrag_btn", f"DEFRAG [D] ({self.defrag_cd:.1f}s)" if self.defrag_cd > 0 else f"DEFRAG [D] ({self.fragmented_ram_gb:.1f}GB)", q_x + 228, 422, 216),
+            ("kill_btn", "KILL TASK [K]", q_x, 464, 310 if self.completed_count >= 50 else 444),
         ]
+        if self.completed_count >= 50:
+            act_specs.append(("turbo_btn", "TURBO 100% [ON]" if self.secrets.turbo_locked else "TURBO FAN", q_x + 318, 464, 126))
         for key, label, ax, ay, aw in act_specs:
             r = pygame.Rect(ax, ay, aw, 34)
             self.ui_rects[key] = r
             pygame.draw.rect(surf, self.C["panel_alt"], r, border_radius=5)
             pygame.draw.rect(surf, self.C["border"], r, width=1, border_radius=5)
-            lt = self.font_xs.render(label, True, self.C["text"])
-            surf.blit(lt, lt.get_rect(center=r.center))
-
-        upg_specs = [
-            ("up_overclock", f"CLOCK Lv.{self.overclock_lvl} ({75 + self.overclock_lvl * 55}c)", 14, 312, 195),
-            ("up_cooling", f"COOL Lv.{self.cooling_lvl} ({70 + self.cooling_lvl * 50}c)", 218, 312, 195),
-            ("up_ram", f"RAM Lv.{self.ram_lvl} ({85 + self.ram_lvl * 60}c)", 422, 312, 195),
-            ("up_psu", f"PSU Lv.{self.psu_lvl} ({80 + self.psu_lvl * 65}c)", 626, 312, 182),
-        ]
-        for key, label, ux, uy, uw in upg_specs:
-            r = pygame.Rect(ux, uy, uw, 34)
-            self.ui_rects[key] = r
-            pygame.draw.rect(surf, self.C["panel"], r, border_radius=5)
-            pygame.draw.rect(surf, self.C["accent"], r, width=1, border_radius=5)
-            lt = self.font_xs.render(label, True, self.C["text"])
-            surf.blit(lt, lt.get_rect(center=r.center))
-
-        # Sparklines panel
+        # Sparklines panel (or #15 Telemetry Mini-Pong)
         g_panel = pygame.Rect(14, 356, 794, 152)
         pygame.draw.rect(surf, self.C["panel"], g_panel, border_radius=6)
         pygame.draw.rect(surf, self.C["border"], g_panel, width=1, border_radius=6)
-        self._draw_sparkline(surf, pygame.Rect(28, 372, 180, 120), self.hist_cpu, 100.0, "CPU %", self.C["accent"])
-        self._draw_sparkline(surf, pygame.Rect(222, 372, 180, 120), self.hist_temp, 110.0, "MAX °C", self.C["bad"])
-        self._draw_sparkline(surf, pygame.Rect(416, 372, 180, 120), self.hist_ram, 100.0, "RAM %", self.C["accent_2"])
-        self._draw_sparkline(surf, pygame.Rect(610, 372, 184, 120), self.hist_stab, 100.0, "STAB %", self.C["good"])
+        if self.secrets.pong_active:
+            pygame.draw.rect(surf, (8, 12, 18), g_panel.inflate(-16, -16), border_radius=4)
+            inner = g_panel.inflate(-28, -28)
+            p1_y = inner.y + int(self.secrets.pong_pad_y * inner.h) - 22
+            p2_y = inner.y + int(self.secrets.pong_ai_y * inner.h) - 22
+            bx = inner.x + int(self.secrets.pong_ball_x * inner.w)
+            by = inner.y + int(self.secrets.pong_ball_y * inner.h)
+            pygame.draw.rect(surf, self.C["accent"], (inner.x + 12, p1_y, 8, 44))
+            pygame.draw.rect(surf, self.C["warn"], (inner.right - 20, p2_y, 8, 44))
+            pygame.draw.circle(surf, self.C["good"], (bx, by), 6)
+            surf.blit(self.font_sm.render(f"TELEMETRY PONG // SCORE: {self.secrets.pong_score} (+10 CYC/HIT)", True, self.C["text"]), (inner.x + 220, inner.y + 6))
+        else:
+            self._draw_sparkline(surf, pygame.Rect(28, 372, 180, 120), self.hist_cpu, 100.0, "CPU %", self.C["accent"])
+            self._draw_sparkline(surf, pygame.Rect(222, 372, 180, 120), self.hist_temp, 110.0, "MAX °C", self.C["bad"])
+            self._draw_sparkline(surf, pygame.Rect(416, 372, 180, 120), self.hist_ram, 100.0, "RAM %", self.C["accent_2"])
+            self._draw_sparkline(surf, pygame.Rect(610, 372, 184, 120), self.hist_stab, 100.0, "STAB %", self.C["good"])
 
-        # Event Log panel
+        # Event Log panel (or #29 BIOS_DUMP Audio Visualizer)
         l_panel = pygame.Rect(14, 518, SCREEN_W - 28, 228)
         pygame.draw.rect(surf, self.C["panel"], l_panel, border_radius=6)
         pygame.draw.rect(surf, self.C["border"], l_panel, width=1, border_radius=6)
         surf.blit(self.font_md.render("SYSTEM EVENT LOG", True, self.C["text"]), (28, 528))
 
+        ping_r = pygame.Rect(540, 525, 56, 22)
+        self.ui_rects["log_ping"] = ping_r
+        pygame.draw.rect(surf, self.C["panel_alt"], ping_r, border_radius=4)
+        surf.blit(self.font_xs.render("PING", True, self.C["good"]), (ping_r.x + 13, ping_r.y + 4))
+
         for idx, flt in enumerate(["ALL", "INFO", "WARN", "ERR", "SEC"]):
-            fr = pygame.Rect(210 + idx * 62, 525, 56, 22)
-            self.ui_rects[f"logflt_{flt}"] = fr
-            active = self.log_filter == flt
-            pygame.draw.rect(surf, self.C["accent"] if active else self.C["panel_alt"], fr, border_radius=4)
-            ft = self.font_xs.render(flt, True, (10, 14, 22) if active else self.C["text"])
-            surf.blit(ft, ft.get_rect(center=fr.center))
+        if self.secrets.visualizer_mode:
+            bars = 48
+            bw = (l_panel.w - 64) // bars
+            for b in range(bars):
+                amp = int(20 + 95 * abs(math.sin(self.uptime * 5.0 + b * 0.35)) * (0.4 + self.avg_cpu_load / 100.0))
+                bx = l_panel.x + 32 + b * bw
+                by = l_panel.bottom - 20 - amp
+                pygame.draw.rect(surf, self.C["accent"], (bx, by, max(3, bw - 3), amp), border_radius=2)
+        elif self.secrets.credits_active:
+            cy = l_panel.y + 56
+            for cline in self.secrets.credits_lines:
+                surf.blit(self.font_sm.render(cline, True, (255, 215, 64)), (28, cy))
+                cy += 26
+        else:
+            filtered = [item for item in self.logs if self.log_filter == "ALL" or item[0] == self.log_filter]
+            ly = l_panel.y + 56
+            for _, msg, col in filtered[-7:]:
+                surf.blit(self.font_xs.render(msg, True, col), (28, ly))
+                ly += 22
 
-        clr_r = pygame.Rect(SCREEN_W - 118, 525, 92, 22)
-        self.ui_rects["log_clear"] = clr_r
-        pygame.draw.rect(surf, self.C["panel_alt"], clr_r, border_radius=4)
-        pygame.draw.rect(surf, self.C["border"], clr_r, width=1, border_radius=4)
-        ct = self.font_xs.render("CLEAR LOG", True, self.C["muted"])
-        surf.blit(ct, ct.get_rect(center=clr_r.center))
-
-        filtered = [item for item in self.logs if self.log_filter == "ALL" or item[0] == self.log_filter]
-        ly = l_panel.y + 56
-        for _, msg, col in filtered[-7:]:
-            surf.blit(self.font_xs.render(msg, True, col), (28, ly))
-            ly += 22
+        # Hidden corner pixels (#15 bottom-left Pong, #16 top-right Clippy)
+        self.ui_rects["pixel_bottom_left"] = pygame.Rect(0, SCREEN_H - 18, 18, 18)
+        self.ui_rects["pixel_top_right"] = pygame.Rect(SCREEN_W - 18, 0, 18, 18)
+        pygame.draw.rect(surf, self.C["accent"], (3, SCREEN_H - 6, 3, 3))
+        pygame.draw.rect(surf, self.C["warn"], (SCREEN_W - 6, 3, 3, 3))
 
         # Subtle clickable malware trigger icon in bottom-right corner of log panel
         sec_trig = pygame.Rect(l_panel.right - 34, l_panel.bottom - 28, 22, 20)
@@ -1744,9 +2526,11 @@ class SiliconOverloadApp:
 
         res_r = pygame.Rect(box.x + 65, box.y + 344, 195, 44)
         upd_r = pygame.Rect(box.x + 280, box.y + 344, 195, 44)
-        title_r = pygame.Rect(box.x + 65, box.y + 402, 410, 44)
+        bench_r = pygame.Rect(box.x + 65, box.y + 398, 195, 42)
+        title_r = pygame.Rect(box.x + 280, box.y + 398, 195, 42)
         self.ui_rects["resume"] = res_r
         self.ui_rects["check_updates"] = upd_r
+        self.ui_rects["secret_benchmark"] = bench_r
         self.ui_rects["to_title"] = title_r
 
         pygame.draw.rect(surf, self.C["good"], res_r, border_radius=6)
@@ -1757,158 +2541,157 @@ class SiliconOverloadApp:
         ut = self.font_xs.render("CHECK UPDATES", True, self.C["text"])
         surf.blit(ut, ut.get_rect(center=upd_r.center))
 
+        pygame.draw.rect(surf, (42, 34, 18), bench_r, border_radius=6)
+        pygame.draw.rect(surf, (255, 215, 64), bench_r, width=1, border_radius=6)
+        bt = self.font_xs.render("BENCHMARK (5s)", True, (255, 215, 64))
+        surf.blit(bt, bt.get_rect(center=bench_r.center))
+
         pygame.draw.rect(surf, self.C["panel_alt"], title_r, border_radius=6)
         pygame.draw.rect(surf, self.C["border"], title_r, width=1, border_radius=6)
-        tt = self.font_sm.render("RETURN TO TITLE SCREEN", True, self.C["warn"])
+        tt = self.font_xs.render("TITLE SCREEN", True, self.C["warn"])
         surf.blit(tt, tt.get_rect(center=title_r.center))
 
-    def render_updater_overlay(self, surf: pygame.Surface, mpos: Tuple[int, int]) -> None:
-        snap = self.updater.snapshot()
-        dim = pygame.Surface((SCREEN_W, SCREEN_H), pygame.SRCALPHA)
-        dim.fill((5, 8, 12, 200))
-        surf.blit(dim, (0, 0))
+    def render_secrets_overlay(self, surf: pygame.Surface, mpos: Tuple[int, int]) -> None:
+        """Render active secret modes, mini-games, pop-in assistants, and hidden panels."""
+        sec = self.secrets
+        # #6: Matrix rain
+        if sec.matrix_timer > 0.0:
+            glyphs = "01アイウエオカキクケコSILICON"
+            for idx, dy in enumerate(sec.matrix_drops):
+                gx = idx * 20 + 6
+                ch = glyphs[(idx + int(self.uptime * 12)) % len(glyphs)]
+                surf.blit(self.font_xs.render(ch, True, (64, 255, 118)), (gx, int(dy)))
 
-        box = pygame.Rect(SCREEN_W // 2 - 330, 185, 660, 350)
-        pygame.draw.rect(surf, self.C["panel"], box, border_radius=8)
-        pygame.draw.rect(surf, self.C["warn"] if snap["warning_banner"] else self.C["accent"], box, width=2, border_radius=8)
+        # #33: ASCII cat.exe
+        if sec.cat_active and self.screen_state == "PLAYING":
+            cat_r = pygame.Rect(int(sec.cat_x), 74, 62, 24)
+            self.ui_rects["secret_cat"] = cat_r
+            surf.blit(self.font_xs.render("=^._.^=", True, (255, 210, 140)), (cat_r.x, cat_r.y + 4))
 
-        surf.blit(self.font_lg.render("SYSTEM AUTO-UPDATER", True, self.C["accent"]), (box.x + 24, box.y + 22))
-        surf.blit(self.font_sm.render(f"Status: {snap['status']}  |  Local: v{APP_VERSION}", True, self.C["muted"]), (box.x + 24, box.y + 52))
+        # #34: Rogue goose.exe
+        if sec.goose_active and self.screen_state == "PLAYING":
+            goose_r = pygame.Rect(int(sec.goose_x), int(sec.goose_y), 74, 28)
+            self.ui_rects["secret_goose"] = goose_r
+            pygame.draw.rect(surf, (245, 245, 245), goose_r, border_radius=6)
+            surf.blit(self.font_xs.render("GOOSE! >o", True, (20, 20, 25)), (goose_r.x + 6, goose_r.y + 7))
 
-        if snap["warning_banner"]:
-            warn_box = pygame.Rect(box.x + 24, box.y + 76, box.w - 48, 28)
-            pygame.draw.rect(surf, (58, 38, 10), warn_box, border_radius=4)
-            pygame.draw.rect(surf, self.C["warn"], warn_box, width=1, border_radius=4)
-            surf.blit(
-                self.font_xs.render(f"WARNING: {str(snap['warning_banner'])[:78]}", True, self.C["warn"]),
-                (warn_box.x + 10, warn_box.y + 7),
-            )
-            surf.blit(self.font_xs.render(str(snap["message"])[:86], True, self.C["text"]), (box.x + 24, box.y + 110))
-        else:
-            surf.blit(self.font_sm.render(str(snap["message"])[:82], True, self.C["text"]), (box.x + 24, box.y + 84))
+        # #16: Clippy Assistant
+        if sec.clippy_active:
+            clip_r = pygame.Rect(int(sec.clippy_x), int(sec.clippy_y), 255, 74)
+            self.ui_rects["secret_clippy"] = clip_r
+            pygame.draw.rect(surf, (255, 250, 205), clip_r, border_radius=8)
+            pygame.draw.rect(surf, (60, 60, 60), clip_r, width=2, border_radius=8)
+            surf.blit(self.font_xs.render("It looks like you're crashing!", True, (20, 20, 20)), (clip_r.x + 12, clip_r.y + 14))
+            surf.blit(self.font_xs.render("[Click me to swat +50 CYC]", True, (90, 90, 90)), (clip_r.x + 12, clip_r.y + 42))
 
-        prog_bar = pygame.Rect(box.x + 24, box.y + 136, box.w - 48, 18)
-        pygame.draw.rect(surf, self.C["bg"], prog_bar, border_radius=4)
-        prog_w = int(prog_bar.w * float(snap["progress"]))
-        if prog_w > 0:
-            bar_col = self.C["warn"] if snap["warning_banner"] and snap["status"] != "READY_RESTART" else self.C["good"]
-            pygame.draw.rect(surf, bar_col, (prog_bar.x, prog_bar.y, prog_w, prog_bar.h), border_radius=4)
+        # #39: Bouncing DVD Logo
+        if sec.dvd_active:
+            dc = pygame.Color(0)
+            dc.hsva = (sec.dvd_hue, 90, 100, 100)
+            dvd_r = pygame.Rect(int(sec.dvd_x), int(sec.dvd_y), 92, 42)
+            pygame.draw.rect(surf, (dc.r, dc.g, dc.b), dvd_r, border_radius=8)
+            dt = self.font_md.render("DVD", True, (12, 14, 20))
+            surf.blit(dt, dt.get_rect(center=dvd_r.center))
 
-        if snap["release_notes"]:
-            surf.blit(self.font_xs.render(f"Notes: {str(snap['release_notes'])[:82]}", True, self.C["accent_2"]), (box.x + 24, box.y + 164))
+        # #40: IT'S OVER 9000! banner
+        if sec.over9000_timer > 0.0:
+            bt = self.font_xl.render("IT'S OVER 9000!!!", True, (255, 215, 64))
+            surf.blit(bt, bt.get_rect(center=(SCREEN_W // 2, 155)))
 
-        st = str(snap["status"])
-        if st in ("AVAILABLE", "DEGRADING"):
-            act_r = pygame.Rect(box.x + 24, box.y + 226, 260, 46)
-            self.ui_rects["upd_install"] = act_r
-            btn_col = self.C["warn"] if st == "DEGRADING" else self.C["good"]
-            btn_lbl = "DEGRADE NOW" if st == "DEGRADING" else "DOWNLOAD & VERIFY"
-            pygame.draw.rect(surf, btn_col, act_r, border_radius=6)
-            at = self.font_sm.render(btn_lbl, True, (10, 14, 22))
-            surf.blit(at, at.get_rect(center=act_r.center))
-        elif st == "READY_RESTART":
-            act_r = pygame.Rect(box.x + 24, box.y + 226, 260, 46)
-            self.ui_rects["upd_restart"] = act_r
-            pygame.draw.rect(surf, self.C["accent"], act_r, border_radius=6)
-            at = self.font_sm.render("RESTART NOW", True, (10, 14, 22))
-            surf.blit(at, at.get_rect(center=act_r.center))
-        else:
-            act_r = pygame.Rect(box.x + 24, box.y + 226, 260, 46)
-            self.ui_rects["upd_recheck"] = act_r
-            pygame.draw.rect(surf, self.C["panel_alt"], act_r, border_radius=6)
-            pygame.draw.rect(surf, self.C["accent"], act_r, width=1, border_radius=6)
-            at = self.font_sm.render("RE-CHECK NOW", True, self.C["text"])
-            surf.blit(at, at.get_rect(center=act_r.center))
+        # #28: Memory Snake mini-game overlay
+        if sec.snake_active:
+            sbox = pygame.Rect(SCREEN_W // 2 - 200, 175, 400, 250)
+            pygame.draw.rect(surf, (12, 18, 28), sbox, border_radius=8)
+            pygame.draw.rect(surf, self.C["good"], sbox, width=2, border_radius=8)
+            surf.blit(self.font_sm.render(f"MEMORY SNAKE // DEFRAGGED: {sec.snake_eaten}", True, self.C["good"]), (sbox.x + 16, sbox.y + 10))
+            gx0, gy0 = sbox.x + 40, sbox.y + 42
+            for sx, sy in sec.snake_body:
+                pygame.draw.rect(surf, self.C["accent"], (gx0 + sx * 20, gy0 + sy * 20, 18, 18), border_radius=3)
+            fx, fy = sec.snake_food
+            pygame.draw.rect(surf, self.C["warn"], (gx0 + fx * 20, gy0 + fy * 20, 18, 18), border_radius=4)
 
-        close_r = pygame.Rect(box.right - 220, box.y + 226, 196, 46)
-        self.ui_rects["upd_close"] = close_r
-        pygame.draw.rect(surf, self.C["panel_alt"], close_r, border_radius=6)
-        pygame.draw.rect(surf, self.C["border"], close_r, width=1, border_radius=6)
-        ct = self.font_md.render("CLOSE OVERLAY", True, self.C["text"])
-        surf.blit(ct, ct.get_rect(center=close_r.center))
+        # #11: BIOS Backdoor Panel
+        if sec.bios_open:
+            bbox = pygame.Rect(SCREEN_W // 2 - 240, 180, 480, 260)
+            pygame.draw.rect(surf, (12, 22, 68), bbox, border_radius=6)
+            pygame.draw.rect(surf, (140, 190, 255), bbox, width=2, border_radius=6)
+            surf.blit(self.font_lg.render("HIDDEN BIOS BACKDOOR", True, (255, 255, 255)), (bbox.x + 20, bbox.y + 18))
+            v_r = pygame.Rect(bbox.x + 20, bbox.y + 70, 440, 38)
+            f_r = pygame.Rect(bbox.x + 20, bbox.y + 122, 440, 38)
+            c_r = pygame.Rect(bbox.x + 20, bbox.y + 184, 440, 40)
+            self.ui_rects["bios_volt"] = v_r
+            self.ui_rects["bios_fan"] = f_r
+            self.ui_rects["bios_close"] = c_r
+            pygame.draw.rect(surf, (24, 42, 110), v_r, border_radius=4)
+            pygame.draw.rect(surf, (24, 42, 110), f_r, border_radius=4)
+            pygame.draw.rect(surf, (200, 220, 255), c_r, border_radius=4)
+            surf.blit(self.font_sm.render(f"Core Vcore Voltage: {sec.bios_voltage:.2f}V [Click to Cycle]", True, (255, 255, 255)), (v_r.x + 14, v_r.y + 10))
+            surf.blit(self.font_sm.render(f"Fan Curve Aggression: {sec.bios_fan_curve:.2f}x [Click to Cycle]", True, (255, 255, 255)), (f_r.x + 14, f_r.y + 10))
+            surf.blit(self.font_sm.render("SAVE & EXIT BIOS", True, (12, 22, 68)), (c_r.x + 150, c_r.y + 11))
 
-    def render_antivirus_minigame(self, surf: pygame.Surface, mpos: Tuple[int, int]) -> None:
-        """Render the internal Antivirus rocket shooter mini-game."""
-        surf.fill((12, 8, 20))
-        grid_col = (28, 18, 46)
-        for gx in range(0, SCREEN_W, 64):
-            pygame.draw.line(surf, grid_col, (gx, 56), (gx, SCREEN_H), 1)
-        for gy in range(56, SCREEN_H, 64):
-            pygame.draw.line(surf, grid_col, (0, gy), (SCREEN_W, gy), 1)
+        # #14: Changelog & Developer Console
+        if sec.dev_console_open:
+            dbox = pygame.Rect(SCREEN_W // 2 - 280, 165, 560, 300)
+            pygame.draw.rect(surf, (14, 16, 24), dbox, border_radius=6)
+            pygame.draw.rect(surf, (255, 215, 64), dbox, width=2, border_radius=6)
+            surf.blit(self.font_lg.render(f"CHANGELOG & DEV CONSOLE (v{APP_VERSION})", True, (255, 215, 64)), (dbox.x + 20, dbox.y + 16))
+            notes = [
+                f"- Secrets Discovered: {len(sec.unlocked)} / 50",
+                "- Added Antivirus Interceptor & 50 Hidden Easter Eggs",
+                "- Tip: Try Konami code, sudo, matrix, overvolt, dvd, nyan",
+                "- Tip: Triple-click logo, 10x click temp, double-click DEFRAG",
+            ]
+            ny = dbox.y + 62
+            for ln in notes:
+                surf.blit(self.font_xs.render(ln, True, self.C["text"]), (dbox.x + 20, ny))
+                ny += 28
+            dc_r = pygame.Rect(dbox.x + 20, dbox.bottom - 54, 520, 36)
+            self.ui_rects["dev_close"] = dc_r
+            pygame.draw.rect(surf, self.C["accent"], dc_r, border_radius=5)
+            surf.blit(self.font_sm.render("CLOSE CONSOLE", True, (10, 14, 22)), (dc_r.x + 200, dc_r.y + 10))
 
-        hdr = pygame.Rect(14, 10, SCREEN_W - 28, 46)
-        pygame.draw.rect(surf, (24, 15, 38), hdr, border_radius=6)
-        pygame.draw.rect(surf, (168, 78, 245), hdr, width=1, border_radius=6)
-        surf.blit(self.font_lg.render("ANTIVIRUS INTERCEPTOR // SECTOR PURGE", True, (214, 130, 255)), (26, 22))
-        counter_col = self.C["good"] if self.av_kills >= self.av_target_kills else (235, 145, 255)
-        surf.blit(
-            self.font_md.render(f"Purple Targets Destroyed: {self.av_kills} / {self.av_target_kills}", True, counter_col),
-            (540, 24),
-        )
+        # #18: Emergency Task Manager (time frozen)
+        if sec.taskmgr_open:
+            tbox = pygame.Rect(SCREEN_W // 2 - 260, 150, 520, 340)
+            pygame.draw.rect(surf, (22, 26, 36), tbox, border_radius=6)
+            pygame.draw.rect(surf, self.C["good"], tbox, width=2, border_radius=6)
+            surf.blit(self.font_lg.render("EMERGENCY TASK MANAGER [TIME FROZEN]", True, self.C["good"]), (tbox.x + 18, tbox.y + 16))
+            purge_r = pygame.Rect(tbox.x + 18, tbox.y + 64, 484, 42)
+            close_tm = pygame.Rect(tbox.x + 18, tbox.bottom - 54, 484, 38)
+            self.ui_rects["tm_purge_malware"] = purge_r
+            self.ui_rects["tm_close"] = close_tm
+            pygame.draw.rect(surf, self.C["bad"], purge_r, border_radius=5)
+            surf.blit(self.font_sm.render("END ALL MALWARE & HIGH-HEAT PROCESSES", True, (255, 255, 255)), (purge_r.x + 70, purge_r.y + 12))
+            pygame.draw.rect(surf, self.C["panel_alt"], close_tm, border_radius=5)
+            surf.blit(self.font_sm.render("RESUME KERNEL CLOCK", True, self.C["text"]), (close_tm.x + 160, close_tm.y + 10))
 
-        ret_btn = pygame.Rect(SCREEN_W - 210, 16, 184, 34)
-        self.ui_rects["av_return"] = ret_btn
-        pygame.draw.rect(surf, (38, 24, 56), ret_btn, border_radius=5)
-        pygame.draw.rect(surf, (195, 110, 255), ret_btn, width=1, border_radius=5)
-        rt = self.font_xs.render("RETURN TO SYSTEM [ESC]", True, (238, 205, 255))
-        surf.blit(rt, rt.get_rect(center=ret_btn.center))
+        # #41: PSU Wire-Cut Mini-Event
+        if sec.wirecut_open:
+            wbox = pygame.Rect(SCREEN_W // 2 - 230, 210, 460, 210)
+            pygame.draw.rect(surf, (32, 14, 18), wbox, border_radius=8)
+            pygame.draw.rect(surf, self.C["bad"], wbox, width=2, border_radius=8)
+            surf.blit(self.font_lg.render("PSU OVERLOAD! CUT A WIRE!", True, self.C["warn"]), (wbox.x + 70, wbox.y + 20))
+            red_r = pygame.Rect(wbox.x + 30, wbox.y + 85, 180, 54)
+            blu_r = pygame.Rect(wbox.x + 250, wbox.y + 85, 180, 54)
+            self.ui_rects["cut_red"] = red_r
+            self.ui_rects["cut_blue"] = blu_r
+            pygame.draw.rect(surf, (210, 44, 44), red_r, border_radius=6)
+            pygame.draw.rect(surf, (44, 110, 220), blu_r, border_radius=6)
+            surf.blit(self.font_md.render("SNIP RED", True, (255, 255, 255)), (red_r.x + 48, red_r.y + 18))
+            surf.blit(self.font_md.render("SNIP BLUE", True, (255, 255, 255)), (blu_r.x + 44, blu_r.y + 18))
 
-        surf.blit(
-            self.font_xs.render("MOVE: [WASD / ARROWS]   FIRE BLASTER: [SPACE / LEFT-CLICK]   ABORT: [ESC]", True, self.C["muted"]),
-            (26, SCREEN_H - 26),
-        )
-
-        for lz in self.av_lasers:
-            ang = math.atan2(lz.vy, lz.vx)
-            x2 = lz.x - math.cos(ang) * 18
-            y2 = lz.y - math.sin(ang) * 18
-            pygame.draw.line(surf, (96, 245, 255), (lz.x, lz.y), (x2, y2), 4)
-
-        for en in self.av_enemies:
-            pulse = 1.0 + 0.10 * math.sin(en.phase * 1.4)
-            rad = int(en.radius * pulse)
-            aura_col = (95, 28, 140) if en.hit_flash <= 0 else (255, 220, 255)
-            core_col = (182, 64, 245) if en.hit_flash <= 0 else (255, 255, 255)
-            pygame.draw.circle(surf, aura_col, (int(en.x), int(en.y)), rad + 8)
-            pygame.draw.circle(surf, core_col, (int(en.x), int(en.y)), rad)
-            pygame.draw.circle(surf, (238, 175, 255), (int(en.x), int(en.y)), max(5, rad // 2), width=2)
-            for k in range(4):
-                sa = en.phase * 0.5 + k * (math.pi / 2.0)
-                sx = en.x + math.cos(sa) * (rad + 11)
-                sy = en.y + math.sin(sa) * (rad + 11)
-                pygame.draw.circle(surf, (215, 110, 255), (int(sx), int(sy)), 4)
-
-        rx, ry = self.av_rocket_x, self.av_rocket_y
-        flame_len = 12 + random.uniform(0, 10) + math.hypot(self.av_rocket_vx, self.av_rocket_vy) * 0.02
-        flame_pts = [(rx - 7, ry + 16), (rx + 7, ry + 16), (rx, ry + 16 + flame_len)]
-        pygame.draw.polygon(surf, (255, 155, 55), flame_pts)
-        hull_pts = [(rx, ry - 22), (rx - 16, ry + 15), (rx, ry + 9), (rx + 16, ry + 15)]
-        pygame.draw.polygon(surf, (76, 224, 255), hull_pts)
-        pygame.draw.polygon(surf, (225, 248, 255), hull_pts, width=2)
-        pygame.draw.circle(surf, (255, 240, 140), (int(rx), int(ry - 3)), 5)
-
-        for pt in self.particles:
-            pygame.draw.circle(surf, pt.color, (int(pt.x), int(pt.y)), int(pt.size))
-        for pop in self.popups:
-            ps = self.font_md.render(pop.text, True, pop.color)
-            surf.blit(ps, ps.get_rect(center=(int(pop.x), int(pop.y))))
-
-        if self.av_victory_timer > 0.0:
-            ban = pygame.Rect(SCREEN_W // 2 - 280, SCREEN_H // 2 - 64, 560, 128)
-            pygame.draw.rect(surf, (20, 36, 32), ban, border_radius=8)
-            pygame.draw.rect(surf, self.C["good"], ban, width=2, border_radius=8)
-            vt = self.font_xl.render("VIRUS PURGED: 5/5", True, self.C["good"])
-            st = self.font_md.render(
-                f"Returning to system in {self.av_victory_timer:.1f}s (+140 CYC, -8.5°C, +12% STAB)...",
-                True,
-                self.C["text"],
-            )
-            surf.blit(vt, vt.get_rect(center=(ban.centerx, ban.centery - 18)))
-            surf.blit(st, st.get_rect(center=(ban.centerx, ban.centery + 22)))
+        # #4: Prank BSOD wink screen
+        if sec.prank_bsod_timer > 0.0:
+            surf.fill((14, 58, 138))
+            surf.blit(self.font_xl.render(";)  JUST KIDDING! +150 CYC", True, (255, 255, 255)), (120, 180))
+            surf.blit(self.font_lg.render("Rebooting back into your active session...", True, (220, 235, 255)), (120, 240))
 
     def render_bsod(self, surf: pygame.Surface) -> None:
         surf.fill((14, 58, 138))
-        surf.blit(self.font_xl.render(":(  KERNEL PANIC // SYSTEM HALTED", True, (255, 255, 255)), (72, 74))
+        face = ":)  KERNEL PANIC // SECOND CHANCE READY" if self.secrets.bsod_happy else ":(  KERNEL PANIC // SYSTEM HALTED"
+        face_r = pygame.Rect(68, 68, 520, 44)
+        self.ui_rects["bsod_face"] = face_r
+        surf.blit(self.font_xl.render(face, True, (255, 255, 255)), (72, 74))
         surf.blit(self.font_lg.render(f"STOP CODE: {self.bsod_code}", True, (255, 232, 130)), (72, 132))
         surf.blit(self.font_md.render(f"Culprit Module: {self.bsod_culprit}", True, (230, 240, 255)), (72, 174))
         surf.blit(
@@ -1959,6 +2742,27 @@ class SiliconOverloadApp:
                 self.screen = pygame.display.set_mode((max(960, event.w), max(600, event.h)), pygame.RESIZABLE)
 
             elif event.type == pygame.KEYDOWN:
+                if self.secrets.on_key_down(event):
+                    continue
+
+                if self.secrets.snake_active:
+                    if event.key in (pygame.K_UP, pygame.K_w) and self.secrets.snake_dir != (0, 1):
+                        self.secrets.snake_dir = (0, -1)
+                    elif event.key in (pygame.K_DOWN, pygame.K_s) and self.secrets.snake_dir != (0, -1):
+                        self.secrets.snake_dir = (0, 1)
+                    elif event.key in (pygame.K_LEFT, pygame.K_a) and self.secrets.snake_dir != (1, 0):
+                        self.secrets.snake_dir = (-1, 0)
+                    elif event.key in (pygame.K_RIGHT, pygame.K_d) and self.secrets.snake_dir != (-1, 0):
+                        self.secrets.snake_dir = (1, 0)
+                    elif event.key == pygame.K_ESCAPE:
+                        self.secrets.snake_active = False
+                    continue
+
+                if self.secrets.pong_active and event.key in (pygame.K_UP, pygame.K_DOWN, pygame.K_w, pygame.K_s):
+                    step = -0.14 if event.key in (pygame.K_UP, pygame.K_w) else 0.14
+                    self.secrets.pong_pad_y = max(0.15, min(0.85, self.secrets.pong_pad_y + step))
+                    continue
+
                 if event.key == pygame.K_F11:
                     self.fullscreen = not self.fullscreen
                     self.apply_display_settings()
@@ -2026,6 +2830,16 @@ class SiliconOverloadApp:
                 if self.dragging_proc is not None:
                     dropped_proc = self.dragging_proc
                     self.dragging_proc = None
+                    # #19: Dragging process outside window edge yeets it into the void
+                    if pos[0] <= 12 or pos[0] >= SCREEN_W - 12 or pos[1] <= 12 or pos[1] >= SCREEN_H - 12:
+                        if not self.secrets.void_yeet_used and dropped_proc in self.ready_queue:
+                            self.secrets.void_yeet_used = True
+                            self.ready_queue.remove(dropped_proc)
+                            if self.selected_pid == dropped_proc.pid:
+                                self.selected_pid = self.ready_queue[0].pid if self.ready_queue else None
+                            self.audio.play("yeet")
+                            self.secrets.unlock(19, f"YEETED {dropped_proc.name} INTO THE VOID!")
+                        continue
                     for i in range(len(self.cores)):
                         cr = self.ui_rects.get(f"core_{i}")
                         if cr and cr.collidepoint(pos):
@@ -2035,11 +2849,46 @@ class SiliconOverloadApp:
         return True
 
     def _handle_right_click(self, pos: Tuple[int, int]) -> None:
+        now_t = time.monotonic()
         for i in range(len(self.cores)):
             cr = self.ui_rects.get(f"core_{i}")
             if cr and cr.collidepoint(pos):
+                # #37: Triple-right-click a core -> Australia Mode
+                clicks = [t for t in self.secrets.core_rclicks[i] if now_t - t <= 1.2] + [now_t]
+                self.secrets.core_rclicks[i] = clicks
+                if len(clicks) >= 3:
+                    self.secrets.core_rclicks[i].clear()
+                    if i in self.secrets.australia_cores:
+                        self.secrets.australia_cores.remove(i)
+                    else:
+                        self.secrets.australia_cores.add(i)
+                    self.secrets.unlock(37, f"AUSTRALIA MODE ON CORE #{i + 1}!")
                 self.preempt_core_task(i, 0)
                 return
+
+        # #17: Right-click empty space 5 times -> golden bitcoin_miner.exe
+        self.secrets.empty_rclicks += 1
+        if self.secrets.empty_rclicks >= 5:
+            self.secrets.empty_rclicks = 0
+            if len(self.ready_queue) < 10:
+                self.ready_queue.insert(
+                    0,
+                    ProcessTask(
+                        pid=self.next_pid,
+                        name="bitcoin_miner.exe",
+                        kind="BG",
+                        cycles_left=45.0,
+                        cycles_total=45.0,
+                        ram_mb=320.0,
+                        heat_rate=3.0,
+                        watts=22.0,
+                        priority=3,
+                        deadline=45.0,
+                        color=(255, 215, 64),
+                    ),
+                )
+                self.next_pid += 1
+            self.secrets.unlock(17, "GOLDEN BITCOIN_MINER.EXE SPAWNED!")
 
     def _handle_left_click(self, pos: Tuple[int, int]) -> None:
         if self.screen_state == "BOOT":
@@ -2050,6 +2899,26 @@ class SiliconOverloadApp:
             if "upd_close" in self.ui_rects and self.ui_rects["upd_close"].collidepoint(pos):
                 with self.updater.lock:
                     self.updater.overlay_open = False
+                return
+            if "upd_save_opt" in self.ui_rects and self.ui_rects["upd_save_opt"].collidepoint(pos):
+                snap = self.updater.snapshot()
+                new_save = not bool(snap["save_auto_update_choice"])
+                self.updater.configure_auto_update(bool(snap["auto_update_enabled"]), new_save)
+                self.meta["save_auto_update_option"] = new_save
+                if not new_save:
+                    self.meta["auto_update"] = False
+                self._save_meta()
+                self.audio.play("click")
+                return
+            if "upd_auto_yes" in self.ui_rects and self.ui_rects["upd_auto_yes"].collidepoint(pos):
+                snap = self.updater.snapshot()
+                save_opt = bool(snap["save_auto_update_choice"])
+                self.updater.configure_auto_update(True, save_opt)
+                if save_opt:
+                    self.meta["auto_update"] = True
+                    self.meta["save_auto_update_option"] = True
+                    self._save_meta()
+                self.updater.install_async()
                 return
             if "upd_install" in self.ui_rects and self.ui_rects["upd_install"].collidepoint(pos):
                 self.updater.install_async()
@@ -2073,6 +2942,16 @@ class SiliconOverloadApp:
             return
 
         if self.screen_state == "BSOD":
+            if "bsod_face" in self.ui_rects and self.ui_rects["bsod_face"].collidepoint(pos):
+                if not self.secrets.bsod_second_chance_used:
+                    self.secrets.bsod_second_chance_used = True
+                    self.secrets.bsod_happy = True
+                    self.stability = 35.0
+                    for c in self.cores:
+                        c.temp = 55.0
+                    self.screen_state = "PLAYING"
+                    self.secrets.unlock(45, "HAPPY BSOD :) SECOND CHANCE GRANTED!")
+                return
             if "bsod_reboot" in self.ui_rects and self.ui_rects["bsod_reboot"].collidepoint(pos):
                 self.init_run_state()
                 self.screen_state = "PLAYING"
@@ -2083,6 +2962,117 @@ class SiliconOverloadApp:
         for key, rect in self.ui_rects.items():
             if not rect.collidepoint(pos):
                 continue
+
+            if key == "cpu_logo":
+                now_t = time.monotonic()
+                self.secrets.logo_clicks = [t for t in self.secrets.logo_clicks if now_t - t <= 1.2] + [now_t]
+                if len(self.secrets.logo_clicks) >= 3:
+                    self.secrets.logo_clicks.clear()
+                    self.secrets.bios_open = True
+                    self.secrets.unlock(11, "BIOS BACKDOOR PANEL UNLOCKED!")
+                return
+            if key == "bios_volt":
+                volts = [1.10, 1.25, 1.40, 1.55]
+                self.secrets.bios_voltage = volts[(volts.index(self.secrets.bios_voltage) + 1) % len(volts)]
+                return
+            if key == "bios_fan":
+                curves = [0.8, 1.0, 1.35, 1.75]
+                self.secrets.bios_fan_curve = curves[(curves.index(self.secrets.bios_fan_curve) + 1) % len(curves)]
+                return
+            if key == "bios_close":
+                self.secrets.bios_open = False
+                return
+            if key == "version_label":
+                self.secrets.dev_console_open = True
+                self.secrets.unlock(14, "DEV CHANGELOG CONSOLE OPENED!")
+                return
+            if key == "dev_close":
+                self.secrets.dev_console_open = False
+                return
+            if key == "temp_readout":
+                self.secrets.temp_clicks += 1
+                if self.secrets.temp_clicks == 10:
+                    self.secrets.unlock(12, "LN2 EMERGENCY DUMP BUTTON REVEALED!")
+                return
+            if key == "ln2_dump":
+                for c in self.cores:
+                    c.temp = 12.0
+                self.secrets.temp_clicks = 0
+                self.spawn_popup(740, 120, "LN2 DUMP! CORES COOLED!", (150, 235, 255))
+                return
+            if key == "ram_bar":
+                ram_pct = ((self.used_ram_gb + self.fragmented_ram_gb) / max(1.0, self.total_ram_gb)) * 100.0
+                if ram_pct >= 95.0:
+                    self.total_ram_gb += 4.0
+                    self.secrets.unlock(13, "DOWNLOADED +4 GB MORE RAM!")
+                return
+            if key == "pixel_bottom_left":
+                self.secrets.pong_active = not self.secrets.pong_active
+                self.secrets.unlock(15, "TELEMETRY MINI-PONG LAUNCHED!")
+                return
+            if key == "pixel_top_right":
+                self.secrets.clippy_active = True
+                self.secrets.unlock(16, "CLIPPY ASSISTANT SPAWNED!")
+                return
+            if key == "secret_clippy":
+                self.secrets.clippy_active = False
+                self.cycles += 50
+                self.spawn_popup(pos[0], pos[1], "SWATTED CLIPPY +50 CYC!", self.C["good"])
+                return
+            if key == "secret_cat":
+                self.secrets.cat_active = False
+                self.stability = min(100.0, self.stability + 10.0)
+                self.audio.play("meow")
+                self.secrets.unlock(33, "PETTED CAT.EXE! +10% STABILITY!")
+                return
+            if key == "secret_goose":
+                self.secrets.goose_active = False
+                self.cycles += 65
+                self.secrets.unlock(34, "CAUGHT ROGUE GOOSE.EXE! +65 CYC!")
+                return
+            if key == "log_ping":
+                self.cycles += 25
+                self.secrets.unlock(36, "PONG! 4ms LATENCY (+25 CYC)!")
+                return
+            if key == "sparking_wire":
+                self.secrets.wirecut_open = True
+                self.secrets.wirecut_safe_wire = random.choice(["RED", "BLUE"])
+                return
+            if key in ("cut_red", "cut_blue"):
+                picked = "RED" if key == "cut_red" else "BLUE"
+                self.secrets.wirecut_open = False
+                if picked == self.secrets.wirecut_safe_wire:
+                    self.psu_limit_watts += 100.0
+                    self.secrets.unlock(41, "DEFUSED PSU WIRE! +100W LIMIT!")
+                else:
+                    self.stability = max(5.0, self.stability - 20.0)
+                    self.log("ERR", "Wrong wire snipped! -20% stability!", self.C["bad"])
+                return
+            if key == "tm_purge_malware":
+                for c in self.cores:
+                    c.tasks = [t for t in c.tasks if t.kind != "MALWARE"]
+                self.ready_queue = [p for p in self.ready_queue if p.kind != "MALWARE"]
+                self.secrets.taskmgr_open = False
+                return
+            if key == "tm_close":
+                self.secrets.taskmgr_open = False
+                return
+            if key == "turbo_btn":
+                self.secrets.turbo_locked = not self.secrets.turbo_locked
+                self.audio.play("fan")
+                self.secrets.unlock(32, "100% JET-ENGINE TURBO FAN LOCKED!")
+                return
+            if key == "secret_benchmark":
+                self.screen_state = "PLAYING"
+                self.secrets.benchmark_timer = 5.0
+                self.secrets.unlock(46, "SYNTHETIC STRESS BENCHMARK STARTED (5s)!")
+                return
+            if key == "phantom_gap":
+                if self.ram_lvl >= 1 and len(self.cores) == 4:
+                    self.cores.append(CpuCore(core_id=4, temp=38.0))
+                    self.secrets.phantom_core_timer = 20.0
+                    self.secrets.unlock(48, "PHANTOM CORE #5 ACTIVATED FOR 20s!")
+                return
 
             if key.startswith("diff_"):
                 dkey = key.replace("diff_", "", 1)
@@ -2144,6 +3134,14 @@ class SiliconOverloadApp:
                 self.trigger_fan_boost()
                 return
             if key == "defrag_btn":
+                now_t = time.monotonic()
+                if now_t - self.secrets.defrag_last_click <= 0.45:
+                    self.secrets.snake_active = True
+                    self.secrets.snake_body = [(5, 4), (4, 4), (3, 4)]
+                    self.secrets.snake_dir = (1, 0)
+                    self.secrets.snake_eaten = 0
+                    self.secrets.unlock(28, "DEFRAG MEMORY SNAKE MINI-GAME LAUNCHED!")
+                self.secrets.defrag_last_click = now_t
                 self.trigger_defrag()
                 return
             if key == "kill_btn":
