@@ -27,7 +27,7 @@ import pygame
 # CONFIGURATION & CONSTANTS
 # ==============================================================================
 APP_TITLE = "SILICON OVERLOAD // CPU SIM"
-APP_VERSION = "3.2.2"
+APP_VERSION = "3.3.4"
 REMOTE_MANIFEST_URL = (
     "https://raw.githubusercontent.com/mudinda-games/silicon-overload/refs/heads/main/main/version.json"
 )
@@ -116,6 +116,37 @@ THEMES: Dict[str, Dict[str, Tuple[int, int, int]]] = {
         "good": (128, 242, 134),
         "warn": (255, 176, 48),
         "bad": (255, 84, 84),
+    },
+}
+
+DIFFICULTY_PRESETS: Dict[str, Dict[str, object]] = {
+    "ECO": {
+        "label": "Eco Mode",
+        "heat_scale": 0.72,
+        "spawn_interval": 3.1,
+        "psu_watts": 650.0,
+        "score_mult": 0.85,
+    },
+    "WORKSTATION": {
+        "label": "Workstation",
+        "heat_scale": 1.0,
+        "spawn_interval": 2.3,
+        "psu_watts": 550.0,
+        "score_mult": 1.0,
+    },
+    "OVERCLOCK": {
+        "label": "Overclocked Rage",
+        "heat_scale": 1.28,
+        "spawn_interval": 1.75,
+        "psu_watts": 500.0,
+        "score_mult": 1.35,
+    },
+    "ZERODAY": {
+        "label": "Zero-Day Chaos",
+        "heat_scale": 1.55,
+        "spawn_interval": 1.35,
+        "psu_watts": 460.0,
+        "score_mult": 1.75,
     },
 }
 
@@ -2272,6 +2303,20 @@ class SiliconOverloadApp:
             surf.blit(self.font_sm.render(f"BOSS: {self.boss_name} ({self.boss_timer:.1f}s)", True, self.C["warn"]), (824, 25))
 
         if self.meta.get("show_fps", True):
+            surf.blit(self.font_xs.render(f"{int(self.clock.get_fps())} FPS", True, self.C["muted"]), (1085, 26))
+
+        av_r = pygame.Rect(1142, 18, 56, 28)
+        self.ui_rects["secret_antivirus"] = av_r
+        pygame.draw.rect(surf, (28, 16, 42), av_r, border_radius=5)
+        pygame.draw.rect(surf, (138, 68, 212), av_r, width=1, border_radius=5)
+        surf.blit(self.font_xs.render("AV_SCAN", True, (194, 126, 255)), (av_r.x + 6, av_r.y + 8))
+
+        pause_r = pygame.Rect(1204, 18, 52, 28)
+        self.ui_rects["pause_btn"] = pause_r
+        pygame.draw.rect(surf, self.C["panel_alt"], pause_r, border_radius=5)
+        pygame.draw.rect(surf, self.C["border"], pause_r, width=1, border_radius=5)
+        surf.blit(self.font_xs.render("PAUSE", True, self.C["text"]), (pause_r.x + 9, pause_r.y + 8))
+
         # 4 CPU Cores (supports Mirror Mode #43 and Phantom Core #48)
         core_base_x = 468 if self.secrets.mirror_mode else 14
         core_w = 152 if len(self.cores) > 4 else 192
@@ -2352,6 +2397,11 @@ class SiliconOverloadApp:
 
             if cr.collidepoint(mpos):
                 self.tooltip_lines = [
+                    f"Core #{i + 1} | Temp: {core.temp:.1f}°C | Load: {core.load_pct:.0f}%",
+                    f"Power: {core.watts:.1f}W | Clock Scale: {int(thr * 100)}%",
+                    "Left-Click: Assign selected | Right-Click: Preempt task",
+                ]
+
         # Gap next to Core 3 for Phantom Core #48
         if len(self.cores) == 4 and not self.secrets.mirror_mode:
             self.ui_rects["phantom_gap"] = pygame.Rect(806, 68, 16, 232)
@@ -2383,6 +2433,8 @@ class SiliconOverloadApp:
                     f"Power: {proc.watts:.0f}W | SLA Deadline: {proc.deadline:.1f}s",
                     "Drag to Core or press 1-4 to run; K to kill",
                 ]
+            qy += 41
+
         # Action & Upgrade buttons (including #32 TURBO button after 50 completions)
         act_specs = [
             ("fan_boost", f"FAN BOOST [SPACE] ({self.fan_boost_cd:.1f}s)" if self.fan_boost_cd > 0 else "FAN BOOST [SPACE]", q_x, 422, 216),
@@ -2396,6 +2448,24 @@ class SiliconOverloadApp:
             self.ui_rects[key] = r
             pygame.draw.rect(surf, self.C["panel_alt"], r, border_radius=5)
             pygame.draw.rect(surf, self.C["border"], r, width=1, border_radius=5)
+            lt = self.font_xs.render(label, True, self.C["text"])
+            surf.blit(lt, lt.get_rect(center=r.center))
+
+        # Hardware upgrade bar under cores
+        up_specs = [
+            ("up_overclock", f"CLOCK Lv.{self.overclock_lvl} ({75 + self.overclock_lvl * 55}c)", 14),
+            ("up_cooling", f"COOL Lv.{self.cooling_lvl} ({70 + self.cooling_lvl * 50}c)", 216),
+            ("up_ram", f"RAM Lv.{self.ram_lvl} ({85 + self.ram_lvl * 60}c)", 418),
+            ("up_psu", f"PSU Lv.{self.psu_lvl} ({80 + self.psu_lvl * 65}c)", 620),
+        ]
+        for key, label, ux in up_specs:
+            ur = pygame.Rect(ux, 310, 188, 36)
+            self.ui_rects[key] = ur
+            pygame.draw.rect(surf, self.C["panel"], ur, border_radius=5)
+            pygame.draw.rect(surf, self.C["border"], ur, width=1, border_radius=5)
+            ut = self.font_xs.render(label, True, self.C["accent"])
+            surf.blit(ut, ut.get_rect(center=ur.center))
+
         # Sparklines panel (or #15 Telemetry Mini-Pong)
         g_panel = pygame.Rect(14, 356, 794, 152)
         pygame.draw.rect(surf, self.C["panel"], g_panel, border_radius=6)
@@ -2429,6 +2499,18 @@ class SiliconOverloadApp:
         surf.blit(self.font_xs.render("PING", True, self.C["good"]), (ping_r.x + 13, ping_r.y + 4))
 
         for idx, flt in enumerate(["ALL", "INFO", "WARN", "ERR", "SEC"]):
+            fr = pygame.Rect(220 + idx * 60, 525, 54, 22)
+            self.ui_rects[f"logflt_{flt}"] = fr
+            act = self.log_filter == flt
+            pygame.draw.rect(surf, self.C["accent"] if act else self.C["panel_alt"], fr, border_radius=4)
+            ft = self.font_xs.render(flt, True, (10, 14, 22) if act else self.C["text"])
+            surf.blit(ft, ft.get_rect(center=fr.center))
+
+        clr_r = pygame.Rect(SCREEN_W - 102, 525, 74, 22)
+        self.ui_rects["log_clear"] = clr_r
+        pygame.draw.rect(surf, self.C["panel_alt"], clr_r, border_radius=4)
+        surf.blit(self.font_xs.render("CLEAR", True, self.C["muted"]), (clr_r.x + 18, clr_r.y + 4))
+
         if self.secrets.visualizer_mode:
             bars = 48
             bw = (l_panel.w - 64) // bars
